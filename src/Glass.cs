@@ -1,127 +1,68 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.IO;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
-using System.Windows.Forms;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Effects;
+using System.Windows.Media.Imaging;
+using System.Windows.Media.Media3D;
 using Microsoft.Win32;
+using Color = System.Windows.Media.Color;
+using Brush = System.Windows.Media.Brush;
+using Rectangle = System.Drawing.Rectangle;
+using PixelFormat = System.Drawing.Imaging.PixelFormat;
 
 namespace SuperWidgets
 {
-    class Theme
+    // Ảnh phía sau kính: bản nét, bản mờ, và số liệu sáng tối.
+    class Backdrop
     {
-        public bool Dark, Solid;   // Solid: người dùng tắt hiệu ứng trong suốt hoặc bật tương phản cao
-        public Color Back, Text, Dim, Accent, Select, Track;
+        public BitmapSource Sharp, Soft;
+        public Rectangle Bounds;      // toạ độ màn hình (điểm ảnh thật), gồm cả lề lặp
+        int[] soft; int sw, sh;
+        const int K = 4;
+        public static readonly int Pad = 96;
 
-        public static Theme Current()
+        // area: vùng màn hình mà src phủ. Mép được lặp đối xứng để kính sát mép màn hình vẫn có hình để khúc xạ.
+        public Backdrop(Bitmap src, Rectangle area)
         {
-            const string key = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
-            object light = Registry.GetValue(key, "AppsUseLightTheme", 1), glass = Registry.GetValue(key, "EnableTransparency", 1);
-            return Make(light is int && (int)light == 0, SystemInformation.HighContrast || (glass is int && (int)glass == 0));
-        }
-
-        public static Theme Make(bool dark, bool solid)
-        {
-            Theme t = new Theme();
-            t.Dark = dark; t.Solid = solid;
-            t.Back = dark ? Color.FromArgb(30, 31, 35) : Color.FromArgb(250, 250, 252);
-            t.Text = dark ? Color.FromArgb(248, 249, 251) : Color.FromArgb(18, 20, 24);
-            t.Dim = dark ? Color.FromArgb(208, 212, 220) : Color.FromArgb(66, 70, 80);
-            t.Accent = dark ? Color.FromArgb(160, 203, 255) : Color.FromArgb(0, 62, 168);
-            t.Select = dark ? Color.FromArgb(24, 255, 255, 255) : Color.FromArgb(18, 0, 0, 0);
-            t.Track = dark ? Color.FromArgb(16, 255, 255, 255) : Color.FromArgb(12, 0, 0, 0);
-            return t;
-        }
-    }
-
-    // Tấm kính: lấy phần hình nền phía sau widget, làm mờ phần thân, bẻ cong ánh sáng ở viền.
-    unsafe class Glass
-    {
-        readonly int w, h, m, band;   // kích thước lớn nhất của cửa sổ, phần lề chụp thêm, bề rộng viền khúc xạ
-        readonly float z;
-        readonly Theme theme;
-        readonly int[] raw, rim, body;
-        readonly int pw, ph;
-        public double TintAlpha;
-
-        public static int Margin(float z) { return (int)(36 * z); }
-
-        // back: ảnh nền rộng hơn cửa sổ mỗi phía Margin(z) điểm ảnh; null = nền đặc
-        public Glass(Bitmap back, int w, int h, float z, Theme theme)
-        {
-            this.w = w; this.h = h; this.z = z; this.theme = theme;
-            m = Margin(z); band = (int)(20 * z);
-            pw = w + 2 * m; ph = h + 2 * m;
-            raw = new int[pw * ph]; body = new int[w * h];
-            if (back == null || theme.Solid)
+            Bounds = Rectangle.Inflate(area, Pad, Pad);
+            using (Bitmap b = new Bitmap(Bounds.Width, Bounds.Height, PixelFormat.Format32bppRgb))
             {
-                int c = theme.Back.ToArgb();
-                for (int i = 0; i < raw.Length; i++) raw[i] = c;
-                for (int i = 0; i < body.Length; i++) body[i] = c;
-                rim = raw; TintAlpha = 1;
-                return;
+                using (Graphics g = Graphics.FromImage(b))
+                using (TextureBrush t = new TextureBrush(src, System.Drawing.Drawing2D.WrapMode.TileFlipXY))
+                { g.CompositingMode = CompositingMode.SourceCopy; t.TranslateTransform(Pad, Pad); g.FillRectangle(t, 0, 0, b.Width, b.Height); }
+                BitmapData d = b.LockBits(new Rectangle(0, 0, b.Width, b.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+                Sharp = BitmapSource.Create(b.Width, b.Height, 96, 96, PixelFormats.Bgr32, null, d.Scan0, d.Stride * b.Height, d.Stride);
+                int[] px = new int[b.Width * b.Height];
+                Marshal.Copy(d.Scan0, px, 0, px.Length);
+                b.UnlockBits(d);
+                Shrink(px, b.Width, b.Height);
             }
-            BitmapData d = back.LockBits(new Rectangle(0, 0, pw, ph), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
-            for (int y = 0; y < ph; y++) Marshal.Copy(new IntPtr(d.Scan0.ToInt64() + (long)y * d.Stride), raw, y * pw, pw);
-            back.UnlockBits(d);
-
-            rim = (int[])raw.Clone();
-            Blur(rim, pw, ph, Math.Max(1, (int)(1.5f * z)));
-            // Thân kính: thu nhỏ 4 lần, làm mờ mạnh, tăng độ rực màu
-            int sw = (pw + 3) / 4, sh = (ph + 3) / 4;
-            int[] small = Shrink(sw, sh);
-            int r = Math.Max(2, (int)(5 * z));
-            for (int k = 0; k < 3; k++) Blur(small, sw, sh, r);
-            Saturate(small, 1.5f);
-            TintAlpha = PickAlpha(small, theme.Dark);
-            Fill(small, sw, sh);
+            for (int i = 0; i < 3; i++) Blur(soft, sw, sh, 4);
+            Soft = BitmapSource.Create(sw, sh, 96, 96, PixelFormats.Bgr32, null, soft, sw * 4);
+            Sharp.Freeze(); Soft.Freeze();
         }
 
-        // Kính tự đậm lên khi nền phía sau làm chữ khó đọc: chữ phụ luôn đạt tương phản tối thiểu 4,5:1
-        static double PickAlpha(int[] px, bool dark)
+        void Shrink(int[] p, int w, int h)
         {
-            // Kiểm tra từng kênh màu, vì một kênh quá tối/sáng cũng đủ kéo độ chói lệch đi
-            int[] hist = new int[256];
-            foreach (int p in px) hist[Luma(p)]++;
-            int cut = px.Length / 200, sum = 0, v;
-            if (dark)
-            {
-                for (v = 255; v > 0; v--) { sum += hist[v]; if (sum > cut) break; }
-                return Clamp((v - 58.0) / Math.Max(1, v - 31.0), 0.42, 0.90);
-            }
-            for (v = 0; v < 255; v++) { sum += hist[v]; if (sum > cut) break; }
-            return Clamp((206.0 - v) / Math.Max(1, 251.0 - v), 0.42, 0.86);
-        }
-        static double Clamp(double v, double a, double b) { return v < a ? a : v > b ? b : v; }
-        static int Luma(int p) { return (54 * ((p >> 16) & 255) + 183 * ((p >> 8) & 255) + 19 * (p & 255)) >> 8; }
-
-        int[] Shrink(int sw, int sh)
-        {
-            int[] s = new int[sw * sh];
+            sw = (w + K - 1) / K; sh = (h + K - 1) / K; soft = new int[sw * sh];
             Parallel.For(0, sh, delegate(int y)
             {
                 for (int x = 0; x < sw; x++)
                 {
                     int a = 0, b = 0, c = 0, n = 0;
-                    for (int j = y * 4; j < Math.Min(ph, y * 4 + 4); j++)
-                        for (int i = x * 4; i < Math.Min(pw, x * 4 + 4); i++) { int p = raw[j * pw + i]; a += (p >> 16) & 255; b += (p >> 8) & 255; c += p & 255; n++; }
-                    s[y * sw + x] = (a / n << 16) | (b / n << 8) | (c / n);
+                    for (int j = y * K; j < Math.Min(h, y * K + K); j++) for (int i = x * K; i < Math.Min(w, x * K + K); i++) { int v = p[j * w + i]; a += (v >> 16) & 255; b += (v >> 8) & 255; c += v & 255; n++; }
+                    soft[y * sw + x] = (a / n << 16) | (b / n << 8) | (c / n);
                 }
             });
-            return s;
         }
-
-        static void Saturate(int[] s, float k)
-        {
-            for (int i = 0; i < s.Length; i++)
-            {
-                int p = s[i], l = Luma(p);
-                s[i] = Pack(l + (((p >> 16) & 255) - l) * k, l + (((p >> 8) & 255) - l) * k, l + ((p & 255) - l) * k);
-            }
-        }
-        static int Pack(float r, float g, float b) { return (B(r) << 16) | (B(g) << 8) | B(b); }
-        static int B(float v) { return v <= 0 ? 0 : v >= 255 ? 255 : (int)(v + 0.5f); }
 
         static void Blur(int[] p, int w, int h, int r)
         {
@@ -141,161 +82,110 @@ namespace SuperWidgets
             }
         }
 
-        void Fill(int[] s, int sw, int sh)
+        // Phân bố độ sáng của nền đã mờ trong một vùng
+        public int[] Histogram(Rectangle r)
         {
-            float t = (float)TintAlpha;
-            float tr = theme.Back.R * t, tg = theme.Back.G * t, tb = theme.Back.B * t, k = 1 - t;
-            Parallel.For(0, h, delegate(int y)
-            {
-                float fy = Math.Max(0, (y + m) / 4f - 0.5f); int y0 = Math.Min(sh - 2, (int)fy); fy -= y0;
-                for (int x = 0; x < w; x++)
-                {
-                    float fx = Math.Max(0, (x + m) / 4f - 0.5f); int x0 = Math.Min(sw - 2, (int)fx); float ax = fx - x0;
-                    int i = y0 * sw + x0;
-                    int a = s[i], b = s[i + 1], c = s[i + sw], d = s[i + sw + 1];
-                    float wa = (1 - ax) * (1 - fy), wb = ax * (1 - fy), wc = (1 - ax) * fy, wd = ax * fy;
-                    body[y * w + x] = Pack(
-                        (((a >> 16) & 255) * wa + ((b >> 16) & 255) * wb + ((c >> 16) & 255) * wc + ((d >> 16) & 255) * wd) * k + tr,
-                        (((a >> 8) & 255) * wa + ((b >> 8) & 255) * wb + ((c >> 8) & 255) * wc + ((d >> 8) & 255) * wd) * k + tg,
-                        ((a & 255) * wa + (b & 255) * wb + (c & 255) * wc + (d & 255) * wd) * k + tb);
-                }
-            });
+            int[] h = new int[256];
+            int x0 = Clamp((r.Left - Bounds.X) / K, sw), x1 = Clamp((r.Right - Bounds.X) / K, sw), y0 = Clamp((r.Top - Bounds.Y) / K, sh), y1 = Clamp((r.Bottom - Bounds.Y) / K, sh);
+            for (int y = y0; y <= y1; y += 2) for (int x = x0; x <= x1; x += 2) h[Tone.Luma(soft[y * sw + x])]++;
+            return h;
         }
-
-        // Vẽ tấm kính cao `height`, bo góc `radius`
-        public Bitmap Render(int height, float radius)
-        {
-            Bitmap bmp = new Bitmap(w, height, PixelFormat.Format32bppRgb);
-            BitmapData d = bmp.LockBits(new Rectangle(0, 0, w, height), ImageLockMode.WriteOnly, PixelFormat.Format32bppRgb);
-            byte* p0 = (byte*)d.Scan0;
-            int stride = d.Stride;
-            Parallel.For(0, height, delegate(int y)
-            {
-                int* row = (int*)(p0 + (long)y * stride);
-                bool edge = y < band + 1 || y >= height - band - 1;
-                int side = edge ? w : (int)Math.Max(band, radius) + 1;
-                for (int x = 0; x < w; x++)
-                {
-                    if (x >= side && x < w - side) { row[x] = body[y * w + x]; continue; }
-                    row[x] = Edge(x, y, height, radius);
-                }
-            });
-            bmp.UnlockBits(d);
-            return bmp;
-        }
-
-        int Edge(int x, int y, int height, float radius)
-        {
-            float cx = x + 0.5f - w / 2f, cy = y + 0.5f - height / 2f;
-            float qx = Math.Abs(cx) - (w / 2f - radius), qy = Math.Abs(cy) - (height / 2f - radius);
-            float nx, ny, dist;   // pháp tuyến hướng ra ngoài, khoảng cách tới mép (dương = bên trong)
-            if (qx > 0 && qy > 0) { float l = (float)Math.Sqrt(qx * qx + qy * qy); nx = qx / l; ny = qy / l; dist = radius - l; }
-            else if (qx > qy) { nx = 1; ny = 0; dist = radius - qx; }
-            else { nx = 0; ny = 1; dist = radius - qy; }
-            if (cx < 0) nx = -nx;
-            if (cy < 0) ny = -ny;
-
-            int under = raw[(y + m) * pw + x + m];
-            if (dist <= -0.5f) return under;
-            int bc = body[y * w + x];
-            float r = (bc >> 16) & 255, g = (bc >> 8) & 255, b = bc & 255;
-            if (theme.Solid || TintAlpha >= 1)
-            {
-                if (dist < 1.2f * z) { r += (theme.Text.R - r) * 0.35f; g += (theme.Text.G - g) * 0.35f; b += (theme.Text.B - b) * 0.35f; }
-            }
-            else if (dist < band)
-            {
-                // Khúc xạ: càng sát mép càng kéo hình ảnh từ bên ngoài vào, mỗi màu lệch một chút
-                float t = 1 - Math.Max(0, dist) / band, bend = 30 * z * t * t, mix = 0.85f * t;
-                float k = 1 - (float)TintAlpha * 0.62f, tint = (float)TintAlpha * 0.62f;
-                float lr = Sample(x + nx * bend * 1.08f, y + ny * bend * 1.08f, 16) * k + theme.Back.R * tint;
-                float lg = Sample(x + nx * bend, y + ny * bend, 8) * k + theme.Back.G * tint;
-                float lb = Sample(x + nx * bend * 0.92f, y + ny * bend * 0.92f, 0) * k + theme.Back.B * tint;
-                r += (lr - r) * mix; g += (lg - g) * mix; b += (lb - b) * mix;
-                // Ánh sáng từ phía trên bên trái, dội nhẹ ở góc đối diện
-                float dot = nx * -0.55f + ny * -0.835f;
-                float shine = (dot > 0 ? dot * dot : dot * dot * 0.45f);
-                float line = Math.Max(0, 1 - Math.Abs(dist - 0.9f * z) / (1.1f * z));
-                float glow = t * t * t * 0.16f;
-                float light = Math.Min(1, line * (0.22f + 0.68f * shine) + glow * shine) * (theme.Dark ? 0.72f : 1f);
-                r += (255 - r) * light; g += (255 - g) * light; b += (255 - b) * light;
-                // Đường viền tối rất mảnh để tấm kính sáng vẫn tách khỏi nền trắng
-                if (dist < 0.9f * z) { float s = theme.Dark ? 0.30f : 0.16f; r *= 1 - s; g *= 1 - s; b *= 1 - s; }
-            }
-            if (dist < 0.5f)
-            {
-                float a = dist + 0.5f; // khử răng cưa ở mép
-                r = r * a + ((under >> 16) & 255) * (1 - a); g = g * a + ((under >> 8) & 255) * (1 - a); b = b * a + (under & 255) * (1 - a);
-            }
-            return Pack(r, g, b);
-        }
-
-        float Sample(float x, float y, int shift)
-        {
-            x = Math.Max(0, Math.Min(pw - 1.001f, x + m)); y = Math.Max(0, Math.Min(ph - 1.001f, y + m));
-            int x0 = (int)x, y0 = (int)y; float ax = x - x0, ay = y - y0;
-            int i = y0 * pw + x0;
-            return (((rim[i] >> shift) & 255) * (1 - ax) + ((rim[i + 1] >> shift) & 255) * ax) * (1 - ay)
-                 + (((rim[i + pw] >> shift) & 255) * (1 - ax) + ((rim[i + pw + 1] >> shift) & 255) * ax) * ay;
-        }
-
-        public static GraphicsPath Round(RectangleF r, float rad)
-        {
-            GraphicsPath p = new GraphicsPath();
-            float d = Math.Min(rad * 2, Math.Min(r.Width, r.Height));
-            p.AddArc(r.X, r.Y, d, d, 180, 90); p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
-            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90); p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
-            p.CloseFigure();
-            return p;
-        }
-
-        public static void FillRound(Graphics g, Color c, RectangleF r, float rad)
-        {
-            SmoothingMode old = g.SmoothingMode;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (GraphicsPath p = Round(r, rad)) using (SolidBrush b = new SolidBrush(c)) g.FillPath(b, p);
-            g.SmoothingMode = old;
-        }
-
-        // Màu thân kính tại một điểm, dùng trong kiểm thử
-        public Color At(int x, int y) { return Color.FromArgb(255, Color.FromArgb(body[y * w + x])); }
-
-        // Tỉ lệ tương phản WCAG, dùng trong kiểm thử
-        public static double Contrast(Color a, Color b)
-        {
-            double x = Lum(a), y = Lum(b);
-            return (Math.Max(x, y) + 0.05) / (Math.Min(x, y) + 0.05);
-        }
-        static double Lum(Color c) { return 0.2126 * Lin(c.R) + 0.7152 * Lin(c.G) + 0.0722 * Lin(c.B); }
-        static double Lin(int v) { double s = v / 255.0; return s <= 0.03928 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4); }
+        static int Clamp(int v, int n) { return Math.Max(0, Math.Min(n - 1, v)); }
+        public int SoftAt(int x, int y) { return soft[Clamp((y - Bounds.Y) / K, sh) * sw + Clamp((x - Bounds.X) / K, sw)]; }
     }
 
-    static unsafe class Shadow
+    // Chọn kính sáng hay tối và độ đậm của lớp phủ sao cho chữ luôn đọc được.
+    static class Tone
     {
-        public static int Pad(float z) { return (int)(16 * z); }
+        public static readonly Color DarkGlass = Color.FromRgb(20, 21, 26), LightGlass = Color.FromRgb(250, 250, 252);
+        public static int Luma(int p) { return (54 * ((p >> 16) & 255) + 183 * ((p >> 8) & 255) + 19 * (p & 255)) >> 8; }
 
-        // Ảnh bóng: mờ dần theo khoảng cách tới mép, lệch xuống dưới
-        public static Bitmap Draw(int w, int h, float radius, float z)
+        public static bool WantDark(int[] h, bool was)
         {
-            int pad = Pad(z), bw = w + 2 * pad, bh = h + 2 * pad;
-            Bitmap b = new Bitmap(bw, bh, PixelFormat.Format32bppPArgb);
-            BitmapData d = b.LockBits(new Rectangle(0, 0, bw, bh), ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
-            byte* p0 = (byte*)d.Scan0; int stride = d.Stride;
-            float drop = 4 * z, reach = 11 * z;
-            Parallel.For(0, bh, delegate(int y)
+            long s = 0, n = 0; for (int i = 0; i < 256; i++) { s += (long)i * h[i]; n += h[i]; }
+            double m = n == 0 ? 0 : s / (double)n;
+            return was ? m < 142 : m < 116; // có độ trễ để không nhấp nháy ở ranh giới
+        }
+
+        public static double Alpha(int[] h, bool dark)
+        {
+            int n = 0, sum = 0, v; foreach (int c in h) n += c;
+            int cut = n / 200;
+            if (dark)
             {
-                int* row = (int*)(p0 + (long)y * stride);
-                for (int x = 0; x < bw; x++)
-                {
-                    float qx = Math.Abs(x + 0.5f - bw / 2f) - (w / 2f - radius), qy = Math.Abs(y + 0.5f - drop - bh / 2f) - (h / 2f - radius);
-                    float ox = Math.Max(qx, 0), oy = Math.Max(qy, 0);
-                    float s = (float)Math.Sqrt(ox * ox + oy * oy) + Math.Min(Math.Max(qx, qy), 0) - radius; // âm = bên trong
-                    float t = Math.Max(0, Math.Min(1, 0.5f - s / (2 * reach)));
-                    row[x] = (int)(t * t * (3 - 2 * t) * 74) << 24;
-                }
-            });
-            b.UnlockBits(d);
-            return b;
+                for (v = 255; v > 0; v--) { sum += h[v]; if (sum > cut) break; }
+                return Math.Max(0.30, Math.Min(0.92, (v - 50.0) / Math.Max(1, v - 21.0)));
+            }
+            for (v = 0; v < 255; v++) { sum += h[v]; if (sum > cut) break; }
+            return Math.Max(0.34, Math.Min(0.92, (216.0 - v) / Math.Max(1, 250.0 - v)));
+        }
+
+        public static double Contrast(Color a, Color b) { double x = Lum(a), y = Lum(b); return (Math.Max(x, y) + 0.05) / (Math.Min(x, y) + 0.05); }
+        static double Lum(Color c) { return 0.2126 * Lin(c.R) + 0.7152 * Lin(c.G) + 0.0722 * Lin(c.B); }
+        static double Lin(int v) { double s = v / 255.0; return s <= 0.03928 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4); }
+        public static Color Mix(Color a, Color b, double t)
+        {
+            return Color.FromArgb((byte)Math.Round(a.A + (b.A - a.A) * t), (byte)Math.Round(a.R + (b.R - a.R) * t), (byte)Math.Round(a.G + (b.G - a.G) * t), (byte)Math.Round(a.B + (b.B - a.B) * t));
+        }
+    }
+
+    // Bộ cọ vẽ của một tấm kính. Đổi sáng/tối thì mọi chữ và nét chuyển màu dần theo.
+    class Palette
+    {
+        static readonly Color[] L = { Color.FromRgb(16, 18, 22), Color.FromRgb(58, 62, 72), Color.FromRgb(0, 74, 190), Color.FromArgb(20, 0, 0, 0), Color.FromArgb(205, 255, 255, 255), Color.FromArgb(34, 0, 0, 0), Colors.White };
+        static readonly Color[] D = { Color.FromRgb(250, 251, 253), Color.FromRgb(208, 213, 222), Color.FromRgb(140, 196, 255), Color.FromArgb(26, 255, 255, 255), Color.FromArgb(52, 255, 255, 255), Color.FromArgb(44, 255, 255, 255), Color.FromRgb(8, 20, 40) };
+        readonly SolidColorBrush[] b = new SolidColorBrush[7];
+        public Palette() { for (int i = 0; i < 7; i++) b[i] = new SolidColorBrush(D[i]); }
+        public Brush Text { get { return b[0]; } }
+        public Brush Dim { get { return b[1]; } }
+        public Brush Accent { get { return b[2]; } }
+        public Brush Fill { get { return b[3]; } }     // nền nút, rãnh
+        public Brush Thumb { get { return b[4]; } }    // phần đang chọn
+        public Brush Track { get { return b[5]; } }    // rãnh thanh trượt
+        public Brush OnAccent { get { return b[6]; } }
+        public void Apply(double dark) { for (int i = 0; i < 7; i++) b[i].Color = Tone.Mix(L[i], D[i], Math.Max(0, Math.Min(1, dark))); }
+        public static Color[] Inks(bool dark) { Color[] c = dark ? D : L; return new[] { c[0], c[1], c[2] }; }
+        public static Color FillOf(bool dark) { return (dark ? D : L)[3]; }
+    }
+
+    // Shader kính (Glass.hlsl, biên dịch sẵn thành Glass.ps).
+    class GlassFx : ShaderEffect
+    {
+        static readonly PixelShader code = Load();
+        static PixelShader Load()
+        {
+            PixelShader p = new PixelShader();
+            using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("Glass.ps"))
+            { MemoryStream m = new MemoryStream(); s.CopyTo(m); m.Position = 0; p.SetStreamSource(m); }
+            p.Freeze();
+            return p;
+        }
+        static DependencyProperty C(string n, int i) { return DependencyProperty.Register(n, typeof(Point4D), typeof(GlassFx), new UIPropertyMetadata(new Point4D(), PixelShaderConstantCallback(i))); }
+        static readonly DependencyProperty InputP = RegisterPixelShaderSamplerProperty("Input", typeof(GlassFx), 0), SoftP = RegisterPixelShaderSamplerProperty("Soft", typeof(GlassFx), 1, SamplingMode.Bilinear);
+        static readonly DependencyProperty SizeP = C("Size", 0), LensP = C("Lens", 1), TintP = C("Tint", 2), MapP = C("Map", 3), TouchP = C("Touch", 4), LookP = C("Look", 5), BoxP = C("Box", 6);
+
+        public GlassFx()
+        {
+            PixelShader = code;
+            foreach (DependencyProperty p in new[] { InputP, SoftP, SizeP, LensP, TintP, MapP, TouchP, LookP, BoxP }) UpdateShaderValue(p);
+        }
+        public Brush Soft { set { SetValue(SoftP, value); } }
+        public Point4D Size { set { SetValue(SizeP, value); } }
+        public Point4D Lens { set { SetValue(LensP, value); } }
+        public Point4D Tint { set { SetValue(TintP, value); } }
+        public Point4D Map { set { SetValue(MapP, value); } }
+        public Point4D Touch { set { SetValue(TouchP, value); } }
+        public Point4D Box { set { SetValue(BoxP, value); } }
+        public Point4D Look { set { SetValue(LookP, value); } }
+
+        // Card đồ hoạ không hỗ trợ, hoặc người dùng tắt hiệu ứng trong suốt / bật tương phản cao: dùng nền đặc
+        public static bool Usable
+        {
+            get
+            {
+                object v = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "EnableTransparency", 1);
+                return !SystemParameters.HighContrast && !(v is int && (int)v == 0) && RenderCapability.IsPixelShaderVersionSupported(3, 0);
+            }
         }
     }
 }

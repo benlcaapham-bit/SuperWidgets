@@ -1,31 +1,39 @@
 # SuperWidgets
 
-Widget bằng kính cho màn hình nền Windows 10: đồng hồ, lịch (có âm lịch), bộ đếm tập trung, nhạc, hệ thống và file trên desktop. Cùng phong cách với SuperFind.
+Widget kính lỏng (Liquid Glass) và thanh dock cho Windows 10: đồng hồ, âm lịch, tập trung, nhạc, hệ thống, file trên desktop, và dock thay taskbar. Cùng phong cách với SuperFind.
 
 ## Cài đặt
 
-Không cần cài thêm gì: trình biên dịch có sẵn trong Windows (.NET Framework 4.8). Chạy `build.cmd` rồi mở `SuperWidgets.exe`.
-
-Mọi tuỳ chọn nằm ở icon SuperWidgets trong khay hệ thống, hoặc nhấp phải vào widget: bật/tắt từng widget, cỡ, màu kính, khoá vị trí, ẩn icon gốc của Windows, khởi động cùng Windows.
+Không cần cài thêm gì: trình biên dịch có sẵn trong Windows (.NET Framework 4.8). Chạy `build.cmd` rồi mở `SuperWidgets.exe`. Mọi tuỳ chọn nằm ở bảng cài đặt: bấm icon SuperWidgets ở khay hệ thống, hoặc nhấp phải vào widget hay dock.
 
 ## Các widget
 
-- **Đồng hồ lớn**: giờ, ngày dương và ngày âm ngay trên hình nền.
-- **Đồng hồ và lịch**: lịch tháng kèm âm lịch Việt Nam; thẻ Tập trung đếm 25, 5 hoặc 15 phút và báo khi hết giờ.
-- **Nhạc**: bài đang phát của Spotify, trình duyệt… với ảnh bìa, phát/dừng, chuyển bài và tua.
-- **Hệ thống**: CPU, RAM, ổ đĩa, mạng, âm lượng (bấm, kéo hoặc cuộn chuột), pin nếu có.
-- **File**: nội dung Desktop kèm ảnh thu nhỏ. Bấm đúp để mở, kéo file ra hoặc thả file vào để chép, nhấp phải để đổi tên, chép, cho vào Thùng rác. Nếu SuperFind đang chạy thì có nút kính lúp để gọi.
+- **Đồng hồ lớn**, **Đồng hồ và lịch** (kèm âm lịch Việt Nam, bộ đếm tập trung 25/5/15 phút)
+- **Nhạc**: bài đang phát của Spotify, trình duyệt…, ảnh bìa, phát/dừng, chuyển bài, tua
+- **Hệ thống**: CPU, RAM, ổ đĩa, mạng, âm lượng, pin
+- **File**: nội dung Desktop, ảnh thu nhỏ, kéo thả để chép, đổi tên, cho vào Thùng rác; nút kính lúp gọi SuperFind
 
-Kéo vùng trống của widget để di chuyển; widget tự hít vào mép màn hình và mép nhau.
+Kéo vùng trống để di chuyển; quăng tay thì widget trôi tiếp rồi hít vào chỗ gần nhất.
+
+## Dock
+
+- App đang ghim trên taskbar Windows được lấy sang ở lần chạy đầu. Nhấp phải vào icon để ghim, đổi chỗ hoặc đóng cửa sổ.
+- Bấm để mở, chuyển hoặc thu nhỏ; rê chuột để xem trước cửa sổ; bấm chuột giữa hoặc Shift + bấm để mở cửa sổ mới.
+- Bên phải là khay hệ thống (hiện tạm taskbar gốc), mạng, âm lượng (cuộn để chỉnh) và giờ.
+- Dock chỉ nằm ở màn hình chính.
+
+**Taskbar gốc** chỉ được làm trong suốt và chuyển sang chế độ tự ẩn, không sửa gì trong Explorer. Trạng thái cũ được ghi lại trước; khi thoát, tắt máy, hoặc app chết đột ngột thì một tiến trình canh chừng trả lại như cũ. Nếu vẫn chưa thấy taskbar, chạy `SuperWidgets.exe --restore`.
 
 ## Cách hoạt động
 
-- `src/Core.cs`: cấu hình, hình nền, cửa sổ widget, menu và bố cục. Kính được dựng từ file hình nền nên không cần chụp màn hình; hình nền động (Wallpaper Engine…) sẽ không khớp.
-- `src/Glass.cs`: làm mờ, khúc xạ ở viền, bóng đổ. Kính tự ngả sáng hoặc tối theo hình nền.
-- `src/Clock.cs`, `src/Music.cs`, `src/SystemCard.cs`, `src/Files.cs`: từng widget.
-- `src/Lunar.cs`: âm lịch, theo thuật toán của Hồ Ngọc Đức.
+- `src/Glass.hlsl`: shader kính. Mặt cắt squircle lồi, khúc xạ theo định luật Snell, tán sắc, viền sáng, quầng sáng theo con trỏ. Sửa xong thì chạy `SuperWidgets.exe --shader src\Glass.hlsl src\Glass.ps`.
+- `src/Glass.cs`: ảnh nền, chọn kính sáng hay tối và độ đậm để chữ đạt tương phản tối thiểu 4,5:1.
+- `src/GlassWindow.cs`, `src/Motion.cs`, `src/Kit.cs`: cửa sổ kính, lò xo, các điều khiển.
+- `src/Host.cs`, `src/Panel.cs`: bố cục, khay, bảng cài đặt, menu, hộp thoại.
+- `src/Dock.cs`, `src/Taskbar.cs`: dock, danh sách cửa sổ, ẩn và trả lại taskbar.
+- `src/Clock.cs`, `src/Music.cs`, `src/SystemCard.cs`, `src/Files.cs`: từng widget. `src/Lunar.cs`: âm lịch, theo thuật toán của Hồ Ngọc Đức.
 
-Cấu hình lưu ở `%LocalAppData%\SuperWidgets`. App không kết nối mạng.
+Kính của widget dựng từ file hình nền nên không khớp với hình nền động. Cấu hình lưu ở `%LocalAppData%\SuperWidgets`. App không kết nối mạng.
 
 ## Kiểm thử
 

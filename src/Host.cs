@@ -1,0 +1,315 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Windows.Interop;
+using System.Windows.Threading;
+using Microsoft.Win32;
+using Forms = System.Windows.Forms;
+
+namespace SuperWidgets
+{
+    // Quản lý khay hệ thống, bố cục và vòng đời của mọi widget.
+    class Host
+    {
+        [DllImport("user32", CharSet = CharSet.Unicode)] static extern int RegisterWindowMessageW(string s);
+        [DllImport("user32")] static extern bool ShowWindow(IntPtr h, int c);
+        [DllImport("user32")] static extern bool IsWindowVisible(IntPtr h);
+        delegate void WinEvent(IntPtr hook, uint ev, IntPtr h, int obj, int child, uint thread, uint time);
+        [DllImport("user32")] static extern IntPtr SetWinEventHook(uint a, uint b, IntPtr mod, WinEvent cb, uint pid, uint tid, uint flags);
+        [DllImport("user32")] static extern bool UnhookWinEvent(IntPtr h);
+
+        const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        public static readonly string[,] All = { { "clock", "Đồng hồ và lịch" }, { "music", "Nhạc" }, { "system", "Hệ thống" }, { "big", "Đồng hồ lớn" }, { "files", "File trên desktop" } };
+
+        static readonly Size[] Sizes = { new Size(300, 372), new Size(300, 164), new Size(300, 300), new Size(540, 206), new Size(560, 446) };
+
+        public readonly List<Widget> Widgets = new List<Widget>();
+        public bool Ending;
+        readonly Forms.NotifyIcon tray = new Forms.NotifyIcon();
+        readonly DispatcherTimer second = new DispatcherTimer(), settle = new DispatcherTimer(), front = new DispatcherTimer();
+        readonly int taskbarCreated = RegisterWindowMessageW("TaskbarCreated");
+        readonly Dictionary<Rectangle, Backdrop> walls = new Dictionary<Rectangle, Backdrop>();
+        [DllImport("user32")] static extern bool RegisterShellHookWindow(IntPtr h);
+        readonly int shellHook = RegisterWindowMessageW("SHELLHOOK");
+        Dock dock;
+        HwndSource ear; WinEvent onFront; IntPtr hook;
+        string wall = ""; int beat, rebuild, chase;
+        public bool IconsHidden; bool usable = GlassFx.Usable;
+        SettingsPanel panel;
+
+        public bool DockOn { get { return Config.On("on.dock", true); } }
+        public void RebuildDock()
+        {
+            if (dock != null) { dock.End(); dock = null; }
+            if (DockOn) { dock = new Dock(this); dock.Begin(); }
+            HideTaskbar();
+        }
+        public void PlaceDock() { if (dock != null) dock.Place(); }
+        // Chỉ ẩn taskbar gốc khi đã có dock thay thế
+        public void HideTaskbar() { if (DockOn && Config.On("hidebar", true)) Taskbar.Hide(); else Taskbar.Show(); }
+
+        public double Zoom { get { return Config.Int("scale", 100) / 100.0; } }
+        double Px { get { return Zoom * GlassWindow.Dpi; } }
+
+        public void Begin()
+        {
+            using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) GlassWindow.Dpi = g.DpiX / 96.0;
+            // Cửa sổ ẩn để nghe Explorer khởi động lại và lúc tắt máy
+            ear = new HwndSource(new HwndSourceParameters("SuperWidgets") { WindowStyle = unchecked((int)0x80000000), Width = 0, Height = 0 });
+            ear.AddHook(Hear);
+            tray.Icon = MakeIcon(); tray.Text = "SuperWidgets"; tray.Visible = true;
+            tray.MouseUp += delegate { OpenPanel(); };
+            wall = Wallpaper.Stamp();
+            RegisterShellHookWindow(ear.Handle);
+            RebuildDock();
+            Build();
+            if (Config.On("hideicons", false)) ShowIcons(false);
+            SystemEvents.DisplaySettingsChanged += delegate { Later(); };
+            SystemEvents.UserPreferenceChanged += delegate { Later(); };
+            settle.Interval = TimeSpan.FromMilliseconds(700); settle.Tick += delegate { settle.Stop(); Refresh(); };
+            second.Interval = TimeSpan.FromSeconds(1); second.Tick += delegate { OnSecond(); }; second.Start();
+            front.Interval = TimeSpan.FromMilliseconds(60); front.Tick += delegate { if (--chase <= 0) front.Stop(); foreach (Widget w in Widgets) w.Sink(); };
+            onFront = delegate { chase = 6; front.Start(); }; // Explorer đổi lớp trong vài trăm ms sau khi bấm Win+D
+            hook = SetWinEventHook(3, 3, IntPtr.Zero, onFront, 0, 0, 2);
+        }
+
+        void Later() { if (!Ending) ear.Dispatcher.BeginInvoke((Action)delegate { settle.Stop(); settle.Start(); }); }
+
+        public Backdrop WallAt(Rectangle card)
+        {
+            Rectangle s = Forms.Screen.FromRectangle(card).Bounds;
+            Backdrop b;
+            if (!walls.TryGetValue(s, out b)) { walls[s] = b = new Backdrop(Wallpaper.For(s), s); Wallpaper.Reset(); }
+            return b;
+        }
+
+        // Hình nền, giao diện hoặc màn hình vừa đổi
+        void Refresh()
+        {
+            string now = Wallpaper.Stamp();
+            if (now != wall) { walls.Clear(); Wallpaper.Reset(); wall = now; }
+            if (GlassFx.Usable != usable) { usable = GlassFx.Usable; Build(); RebuildDock(); return; }
+            if (dock != null) dock.Place();
+            foreach (Widget w in Widgets) { Point p = Spot(w); if (p.X != w.X || p.Y != w.Y) w.Glide(p); w.SetBackdrop(WallAt(w.CardPx)); }
+        }
+
+        void OnSecond()
+        {
+            if (rebuild > 0 && (Desktop.IconList() != IntPtr.Zero || --rebuild == 0)) { rebuild = 0; Build(); if (Config.On("hideicons", false)) ShowIcons(false); }
+            if (dock != null) dock.Tick();
+            foreach (Widget w in Widgets.ToArray()) {
+                w.Sink();
+                Spring.Instant = !Desktop.Seen(w.CardPx);
+                try { w.Tick(); } finally { Spring.Instant = false; }
+                w.SetBackdrop(WallAt(w.CardPx));
+            }
+            if (++beat % 5 == 0 && Wallpaper.Stamp() != wall) Refresh();
+        }
+
+        Widget Create(string id)
+        {
+            switch (id)
+            {
+                case "clock": return new ClockCard(this);
+                case "music": return new MusicCard(this);
+                case "system": return new SystemCard(this);
+                case "big": return new BigClock(this);
+                default: return new FilesCard(this);
+            }
+        }
+
+        public void Build()
+        {
+            foreach (Widget w in Widgets) { w.Stop(); w.Leave(null); }
+            Widgets.Clear();
+            int n = 0;
+            for (int i = 0; i < All.GetLength(0); i++)
+            {
+                if (!Config.On("on." + All[i, 0], true)) continue;
+                Widget w = Add(All[i, 0]);
+                // Hiện lần lượt, cách nhau một nhịp ngắn
+                DispatcherTimer t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(60 + 70 * n++) };
+                t.Tick += delegate { t.Stop(); w.Appear(); };
+                t.Start();
+            }
+        }
+
+        Widget Add(string id)
+        {
+            Widget w = Create(id);
+            w.ToneMode = Config.Get("tone", "auto");
+            Point p = Spot(w);
+            w.X = p.X; w.Y = p.Y;
+            Widgets.Add(w);
+            w.Show();
+            w.MoveCard(p.X, p.Y); w.SetBackdrop(WallAt(w.CardPx)); w.Attach(); w.Start();
+            return w;
+        }
+
+        public bool IsOn(string id) { return Widgets.Exists(delegate(Widget w) { return w.Id == id; }); }
+        public void Toggle(string id, bool on)
+        {
+            Config.Set("on." + id, on);
+            Widget w = Widgets.Find(delegate(Widget q) { return q.Id == id; });
+            if (on && w == null) Add(id).Appear();
+            else if (!on && w != null) { Widgets.Remove(w); w.Leave(null); }
+        }
+        public void SetTone(string t) { Config.Set("tone", t); foreach (Widget w in Widgets) { w.ToneMode = t; w.Retone(); } }
+        // Đổi cỡ thì khoảng cách giữa các widget cũng giãn theo, tính từ mép màn hình gần nhất
+        public void SetScale(int s)
+        {
+            double k = s / 100.0 / Zoom;
+            foreach (Widget w in Widgets)
+            {
+                Rectangle c = w.CardPx, a = Forms.Screen.FromRectangle(c).WorkingArea; int cw = (int)(c.Width * k), ch = (int)(c.Height * k);
+                int x = c.X + c.Width / 2 > a.X + a.Width / 2 ? a.Right - (int)((a.Right - c.Right) * k) - cw : a.X + (int)((c.X - a.X) * k);
+                int y = c.Y + c.Height / 2 > a.Y + a.Height * 2 / 3 ? a.Bottom - (int)((a.Bottom - c.Bottom) * k) - ch : a.Y + (int)((c.Y - a.Y) * k);
+                Config.Set("pos." + w.Id, x + "," + y);
+            }
+            Config.Set("scale", s.ToString()); Build();
+        }
+        public void ResetLayout()
+        {
+            for (int i = 0; i < All.GetLength(0); i++) Config.Set("pos." + All[i, 0], null);
+            List<Widget> all = new List<Widget>(Widgets); List<Rectangle> busy = new List<Rectangle>();
+            for (int i = 0; i < All.GetLength(0); i++)
+            {
+                Widget w = all.Find(delegate(Widget q) { return q.Id == All[i, 0]; });
+                if (w == null) continue;
+                Point p = Free(w.CardPx.Size, busy);
+                busy.Add(new Rectangle(p, w.CardPx.Size)); w.Glide(p);
+            }
+        }
+
+        // ---------- Vị trí ----------
+
+        Point Spot(Widget w)
+        {
+            string[] p = Config.Get("pos." + w.Id, "").Split(',');
+            int x, y; Size s = w.CardPx.Size; Point c;
+            if (p.Length == 2 && int.TryParse(p[0], out x) && int.TryParse(p[1], out y)) c = new Point(x, y);
+            else
+            {
+                List<Rectangle> busy = new List<Rectangle>();
+                foreach (Widget o in Widgets) if (o != w) busy.Add(o.CardPx);
+                // Chừa chỗ cho những widget đã có vị trí riêng nhưng chưa được dựng
+                for (int i = 0; i < All.GetLength(0); i++)
+                {
+                    string id = All[i, 0]; string[] q = Config.Get("pos." + id, "").Split(',');
+                    if (id != w.Id && !IsOn(id) && Config.On("on." + id, true) && q.Length == 2 && int.TryParse(q[0], out x) && int.TryParse(q[1], out y)) busy.Add(new Rectangle(x, y, (int)(Sizes[i].Width * Px), (int)(Sizes[i].Height * Px)));
+                }
+                if (Widgets.Contains(w)) return Keep(new Point(w.X, w.Y), s);
+                c = Free(s, busy);
+                Config.Set("pos." + w.Id, c.X + "," + c.Y); // giữ nguyên chỗ này cho những lần sau
+            }
+            return Keep(c, s);
+        }
+
+        // Màn hình cũ đã rút hoặc kéo quá mép: đưa về chỗ còn nhìn thấy
+        static Point Keep(Point c, Size s)
+        {
+            Rectangle a = Forms.Screen.FromPoint(new Point(c.X + s.Width / 2, c.Y + s.Height / 2)).WorkingArea;
+            return new Point(Math.Max(a.Left, Math.Min(a.Right - s.Width, c.X)), Math.Max(a.Top, Math.Min(a.Bottom - s.Height, c.Y)));
+        }
+
+        // Chỗ trống đầu tiên, dò từ góc trên bên phải xuống rồi sang trái
+        Point Free(Size s, List<Rectangle> busy)
+        {
+            int gap = (int)(16 * Px), edge = (int)(24 * Px), step = Math.Max(4, gap / 2);
+            Rectangle a = Rectangle.Inflate(Forms.Screen.PrimaryScreen.WorkingArea, -edge, -edge);
+            for (int x = a.Right - s.Width; x >= a.Left; x -= step)
+                for (int y = a.Top; y + s.Height <= a.Bottom; y += step)
+                {
+                    Rectangle r = new Rectangle(x, y, s.Width, s.Height);
+                    int hit = busy.FindIndex(delegate(Rectangle b) { return Rectangle.Inflate(b, gap - 1, gap - 1).IntersectsWith(r); });
+                    if (hit < 0) return r.Location;
+                    y = Math.Max(y, busy[hit].Bottom + gap - 1 - step);
+                }
+            return a.Location;
+        }
+
+        // Nơi widget sẽ dừng: hít vào mép màn hình và mép các widget khác nếu ở gần
+        public Point Snap(Widget w, Point c)
+        {
+            int near = (int)(18 * Px), edge = (int)(24 * Px), gap = (int)(16 * Px);
+            Size s = w.CardPx.Size;
+            c = Keep(c, s);
+            Rectangle a = Forms.Screen.FromPoint(new Point(c.X + s.Width / 2, c.Y + s.Height / 2)).WorkingArea;
+            List<int> xs = new List<int> { a.Left + edge, a.Right - edge - s.Width, a.Left + (a.Width - s.Width) / 2 }, ys = new List<int> { a.Top + edge, a.Bottom - edge - s.Height };
+            foreach (Widget o in Widgets)
+            {
+                if (o == w) continue;
+                Rectangle r = o.CardPx;
+                xs.AddRange(new[] { r.Left, r.Right - s.Width, r.Right + gap, r.Left - gap - s.Width });
+                ys.AddRange(new[] { r.Top, r.Bottom - s.Height, r.Bottom + gap, r.Top - gap - s.Height });
+            }
+            return Keep(new Point(Pull(c.X, xs, near), Pull(c.Y, ys, near)), s);
+        }
+        static int Pull(int v, List<int> to, int near) { int best = v, d = near + 1; foreach (int t in to) if (Math.Abs(t - v) < d) { d = Math.Abs(t - v); best = t; } return best; }
+
+        // ---------- Hệ thống ----------
+
+        public void OpenPanel()
+        {
+            if (panel != null && !panel.Leaving) { panel.Dismiss(); return; }
+            if ((DateTime.UtcNow - GlassPopup.LostAt).TotalMilliseconds < 400) return; // cú bấm này vừa làm bảng cũ đóng lại
+            panel = new SettingsPanel(this);
+            panel.Popup(Forms.Cursor.Position);
+        }
+
+        public bool AutoStart
+        {
+            get { using (RegistryKey k = Registry.CurrentUser.OpenSubKey(RunKey)) return k != null && k.GetValue("SuperWidgets") != null; }
+            set
+            {
+                using (RegistryKey k = Registry.CurrentUser.CreateSubKey(RunKey))
+                    if (value) k.SetValue("SuperWidgets", "\"" + Forms.Application.ExecutablePath + "\""); else k.DeleteValue("SuperWidgets", false);
+            }
+        }
+
+        public void Notify(string title, string text) { tray.ShowBalloonTip(5000, title, text, Forms.ToolTipIcon.Info); }
+
+        // Chỉ ẩn cửa sổ danh sách icon, không đổi cài đặt Windows
+        public void ShowIcons(bool show)
+        {
+            IntPtr l = Desktop.IconList();
+            if (l != IntPtr.Zero && IsWindowVisible(l) != show) ShowWindow(l, show ? 5 : 0);
+            IconsHidden = !show && l != IntPtr.Zero;
+        }
+
+        // Người dùng tự tắt icon trong Explorer thì không bật lại hộ
+        public void Restore()
+        {
+            object off = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced", "HideIcons", 0);
+            Taskbar.Show();
+            if (IconsHidden && !(off is int && (int)off == 1)) ShowIcons(true);
+        }
+
+        IntPtr Hear(IntPtr h, int msg, IntPtr w, IntPtr l, ref bool done)
+        {
+            if (msg == taskbarCreated && !Ending) { tray.Visible = false; tray.Visible = true; rebuild = 20; } // đợi desktop dựng xong, tối đa 20 giây
+            else if (msg == shellHook && dock != null) { int c = w.ToInt32() & 0xFFFF; if (c == 0x8006) dock.Flash(l); else dock.Poke(); }
+            else if (msg == 0x16 && w != IntPtr.Zero) Restore();
+            else if (msg == 0x10) { done = true; Quit(); }
+            return IntPtr.Zero;
+        }
+
+        public void Quit()
+        {
+            if (Ending) return;
+            Ending = true;
+            second.Stop(); settle.Stop(); front.Stop(); UnhookWinEvent(hook);
+            Restore();
+            tray.Visible = false; tray.Dispose();
+            if (dock != null) dock.End();
+            foreach (Widget w in Widgets) { w.Stop(); w.Leave(null); }
+            // Để widget tan đi rồi mới thoát
+            DispatcherTimer t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(420) };
+            t.Tick += delegate { System.Windows.Application.Current.Shutdown(); };
+            t.Start();
+        }
+
+        static Icon MakeIcon() { return Icon.ExtractAssociatedIcon(Forms.Application.ExecutablePath); }
+    }
+}

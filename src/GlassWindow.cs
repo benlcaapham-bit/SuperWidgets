@@ -27,9 +27,12 @@ namespace SuperWidgets
         public static double Dpi = 1;
         public readonly Palette Pal = new Palette();
         public double CardW { get; private set; }
-        public readonly double CardH, Radius;
+        public double CardH { get; private set; }
+        public readonly double Radius; double offY; readonly TranslateTransform drop = new TranslateTransform();
+        protected double MinTint;    // độ đậm tối thiểu của lớp phủ
         double Mx { get { return (Width - CardW) / 2; } }
         double My { get { return (Height - CardH) / 2; } }
+        double TopM { get { return My + offY; } }
         protected readonly Grid Root = new Grid();     // nội dung, đúng bằng tấm kính
         protected IntPtr Hwnd;
         public int X, Y;                               // góc tấm kính, điểm ảnh màn hình
@@ -58,7 +61,7 @@ namespace SuperWidgets
             TextOptions.SetTextRenderingMode(this, TextRenderingMode.Grayscale);
 
             Root.Width = w; Root.Height = h; Root.LayoutTransform = new ScaleTransform(zoom, zoom);
-            Grid frame = new Grid(); frame.HorizontalAlignment = HorizontalAlignment.Center; frame.VerticalAlignment = VerticalAlignment.Center; frame.Children.Add(Root);
+            Grid frame = new Grid(); frame.HorizontalAlignment = HorizontalAlignment.Center; frame.VerticalAlignment = VerticalAlignment.Center; frame.RenderTransform = drop; frame.Children.Add(Root);
             // Vùng trong suốt của nội dung vẫn nhận chuột để kéo
             Root.Background = Brushes.Transparent;
             all.RenderTransform = flex; all.RenderTransformOrigin = new Point(0.5, 0.5);
@@ -128,7 +131,7 @@ namespace SuperWidgets
             double v = Math.Max(0, Math.Min(1.15, show.Value)), d = Math.Max(0, Math.Min(1, tone.Value));
             Color c = Tone.Mix(Tone.LightGlass, Tone.DarkGlass, d);
             double bezel = Math.Min(26, Math.Min(CardW, CardH) * 0.16);
-            fx.Box = new Point4D(Mx, My, Math.Min(Radius, Math.Min(CardW, CardH) / 2), 0);
+            fx.Box = new Point4D(Mx, My, Math.Min(Radius, Math.Min(CardW, CardH) / 2), offY);
             fx.Lens = new Point4D(bezel, 34 * (0.5 + 0.5 * v), 0.10, Math.Min(1, v));
             fx.Tint = new Point4D(c.R / 255.0, c.G / 255.0, c.B / 255.0, Math.Max(0, Math.Min(0.95, alpha.Value)));
             fx.Touch = new Point4D(px.Value, py.Value, Math.Max(0, glow.Value), Math.Max(0, lift.Value));
@@ -150,7 +153,7 @@ namespace SuperWidgets
         protected void View()
         {
             if (back == null || !glass) return;
-            double w = Width * Dpi, h = Height * Dpi, x = X - Mx * Dpi - back.Bounds.X, y = Y - My * Dpi - back.Bounds.Y;
+            double w = Width * Dpi, h = Height * Dpi, x = X - Mx * Dpi - back.Bounds.X, y = Y - TopM * Dpi - back.Bounds.Y;
             view.Viewbox = new Rect(x, y, w, h);
             fx.Map = new Point4D(x / back.Bounds.Width, y / back.Bounds.Height, w / back.Bounds.Width, h / back.Bounds.Height);
         }
@@ -161,7 +164,7 @@ namespace SuperWidgets
             if (back == null) return;
             int[] hist = back.Histogram(CardPx);
             dark = ToneMode == "auto" ? Tone.WantDark(hist, dark) : ToneMode == "dark";
-            double a = Tone.Alpha(hist, dark);
+            double a = Math.Max(MinTint, Tone.Alpha(hist, dark));
             if (!toned) { toned = true; tone.Jump(dark ? 1 : 0); alpha.Jump(a); return; }
             if (tone.Target != (dark ? 1 : 0)) tone.To(dark ? 1 : 0);
             if (Math.Abs(alpha.Target - a) > 0.01) alpha.To(a);
@@ -171,7 +174,7 @@ namespace SuperWidgets
         public void MoveCard(int x, int y)
         {
             X = x; Y = y;
-            if (Hwnd != IntPtr.Zero) SetWindowPos(Hwnd, IntPtr.Zero, (int)Math.Round(x - Mx * Dpi), (int)Math.Round(y - My * Dpi), 0, 0, 0x15);
+            if (Hwnd != IntPtr.Zero) SetWindowPos(Hwnd, IntPtr.Zero, (int)Math.Round(x - Mx * Dpi), (int)Math.Round(y - TopM * Dpi), 0, 0, 0x15);
             View();
             stale = true;
             if (++tones % 6 == 0) Retone();
@@ -182,6 +185,17 @@ namespace SuperWidgets
         {
             double mid = X + CardW * Dpi / 2;
             CardW = Math.Min(Width - 20, w); Root.Width = CardW / zoom; solid.Width = CardW;
+            X = (int)Math.Round(mid - CardW * Dpi / 2);
+            View(); Push();
+        }
+
+        // Đổi cả hai chiều, mép trên và tâm ngang đứng yên
+        protected double Centre = double.NaN; // tâm ngang cố định; tính lại từ X đã làm tròn thì sai số cộng dồn
+        protected void Reshape(double w, double h)
+        {
+            double mid = double.IsNaN(Centre) ? X + CardW * Dpi / 2 : Centre, top = TopM;
+            CardW = Math.Min(Width - 20, w); CardH = Math.Min(Height - top - 10, h); offY = top - My; drop.Y = offY;
+            Root.Width = CardW / zoom; Root.Height = CardH / zoom; solid.Width = CardW; solid.Height = CardH; solid.RenderTransform = drop;
             X = (int)Math.Round(mid - CardW * Dpi / 2);
             View(); Push();
         }

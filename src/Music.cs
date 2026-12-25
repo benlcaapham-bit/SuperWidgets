@@ -147,13 +147,14 @@ namespace SuperWidgets
 
     class MusicCard : Widget
     {
-        readonly Player player = new Player();
+        readonly Player player;
         readonly Grid art = new Grid(), title = new Grid(); readonly Rectangle aura = new Rectangle(); readonly SolidColorBrush mood = new SolidColorBrush(Colors.Transparent);
         readonly TextBlock artist, app, now, total; readonly Meter bar; readonly Path play, pause; readonly Grid buttons = new Grid();
         BitmapSource shown; string song; bool playing; double seek = -1; DateTime seekAt, toggled;
 
         public MusicCard(Host h) : base(h, "music", 300, 164, 34)
         {
+            player = h.Player;
             // Màu chủ đạo của ảnh bìa toả nhẹ vào kính
             aura.IsHitTestVisible = false; aura.RadiusX = aura.RadiusY = 34; aura.Fill = mood; aura.Opacity = 0.34;
             aura.OpacityMask = new RadialGradientBrush(Colors.Black, Color.FromArgb(0, 0, 0, 0)) { Center = new Point(0.18, 0.35), GradientOrigin = new Point(0.18, 0.35), RadiusX = 0.85, RadiusY = 1.2 };
@@ -172,11 +173,12 @@ namespace SuperWidgets
             Cover(null); SetSong("Chưa phát gì"); artist.Text = "Mở nhạc ở app bất kỳ"; buttons.Opacity = 0.35; buttons.IsEnabled = false;
         }
 
-        public override void Start() { player.Changed += delegate { Dispatcher.BeginInvoke((Action)Sync); }; player.Start(); }
-        public override void Stop() { player.Stop(); }
+        public override void Start() { player.Changed += Poke; Sync(); }
+        void Poke() { Dispatcher.BeginInvoke((Action)Sync); }
+        public override void Stop() { player.Changed -= Poke; }
         public override void Tick() { Progress(); }
 
-        static string Clock(double s) { int t = (int)s; return t >= 3600 ? t / 3600 + ":" + (t / 60 % 60).ToString("00") + ":" + (t % 60).ToString("00") : t / 60 + ":" + (t % 60).ToString("00"); }
+        public static string Clock(double s) { int t = (int)s; return t >= 3600 ? t / 3600 + ":" + (t / 60 % 60).ToString("00") + ":" + (t % 60).ToString("00") : t / 60 + ":" + (t % 60).ToString("00"); }
 
         void SetSong(string s)
         {

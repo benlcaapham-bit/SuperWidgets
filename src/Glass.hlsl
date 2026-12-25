@@ -6,12 +6,12 @@ float4 lens  : register(c1);      // bề rộng viền cong, độ dày, tán s
 float4 tint  : register(c2);      // màu phủ và độ đậm
 float4 map   : register(c3);      // đổi toạ độ sang ảnh mờ: gốc x, y, tỉ lệ x, y
 float4 touch : register(c4);      // con trỏ x, y (điểm ảnh), quầng sáng 0..1, độ nhấc 0..1
-float4 box   : register(c6);      // lề ngang, lề dọc, bán kính góc
+float4 box   : register(c6);      // lề ngang, lề dọc, bán kính góc, tâm kính lệch xuống
 float4 look  : register(c5);      // độ sáng viền, độ rực màu, bóng đổ, độ trong của viền
 
 float4 main(float2 uv : TEXCOORD) : COLOR
 {
-    float2 full = size.xy, p = uv * full - full * 0.5, h = full * 0.5 - box.xy;
+    float2 full = size.xy, p0 = uv * full - full * 0.5, p = p0 - float2(0, box.w), h = full * 0.5 - box.xy;
     float r = box.z;
     // Góc "liên tục" kiểu Apple: chuẩn L2.6 thay cho cung tròn
     float2 q = abs(p) - h + r, m = max(q, 0.0001);
@@ -39,7 +39,7 @@ float4 main(float2 uv : TEXCOORD) : COLOR
     float bend = tan(a - b) * (lens.y * y + 6) * show;
     bend = min(bend, lens.x * 1.6);
     // Tia sáng gập vào trong; phần giữa phóng to rất nhẹ như một thấu kính mỏng
-    float2 s = p - n * bend - p * 0.012 * show;
+    float2 s = p0 - n * bend - p * 0.012 * show;
     float2 c0 = s / full + 0.5;
     float2 split = n * bend * lens.z / full;
 
@@ -57,7 +57,7 @@ float4 main(float2 uv : TEXCOORD) : COLOR
     float spec = rim * (0.16 + 0.84 * (nl > 0 ? nl * nl : 0.55 * nl * nl));
     float sheen = pow(edge, 5) * (nl > 0 ? nl * nl : 0.4 * nl * nl) * 0.22;
     // Quầng sáng toả từ con trỏ, đậm hơn ở viền gần đó
-    float2 t = p - (touch.xy - full * 0.5);
+    float2 t = p0 - (touch.xy - full * 0.5);
     float glow = touch.z * exp(-dot(t, t) / 9000);
     col += look.x * (spec + sheen) + glow * (0.07 + 0.55 * rim);
     // Đường tối rất mảnh ngoài cùng để tách khỏi nền sáng

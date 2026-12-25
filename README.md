@@ -1,6 +1,6 @@
 # SuperWidgets
 
-Widget kính lỏng (Liquid Glass) và thanh dock cho Windows 10: đồng hồ, âm lịch, tập trung, nhạc, hệ thống, file trên desktop, và dock thay taskbar. Cùng phong cách với SuperFind.
+Widget kính lỏng (Liquid Glass) thanh dock và Dynamic Island cho Windows 10: đồng hồ, âm lịch, tập trung, nhạc, hệ thống, file trên desktop, và dock thay taskbar. Cùng phong cách với SuperFind.
 
 ## Cài đặt
 
@@ -20,9 +20,19 @@ Kéo vùng trống để di chuyển; quăng tay thì widget trôi tiếp rồi 
 - App đang ghim trên taskbar Windows được lấy sang ở lần chạy đầu. Nhấp phải vào icon để ghim, đổi chỗ hoặc đóng cửa sổ.
 - Bấm để mở, chuyển hoặc thu nhỏ; rê chuột để xem trước cửa sổ; bấm chuột giữa hoặc Shift + bấm để mở cửa sổ mới.
 - Bên phải là khay hệ thống (hiện tạm taskbar gốc), mạng, âm lượng (cuộn để chỉnh) và giờ.
+- Không dùng thì dock tự trượt xuống dưới; đẩy chuột xuống mép dưới màn hình là nó trượt lên. Muốn dock luôn hiện thì tắt "Tự ẩn dock khi không dùng" trong bảng cài đặt.
 - Dock chỉ nằm ở màn hình chính.
 
 **Taskbar gốc** chỉ được làm trong suốt và chuyển sang chế độ tự ẩn, không sửa gì trong Explorer. Trạng thái cũ được ghi lại trước; khi thoát, tắt máy, hoặc app chết đột ngột thì một tiến trình canh chừng trả lại như cũ. Nếu vẫn chưa thấy taskbar, chạy `SuperWidgets.exe --restore`.
+
+## Dynamic Island
+
+Viên kính nhỏ ở giữa mép trên màn hình chính. Bình thường là giờ, kèm ảnh bìa và vạch nhảy theo nhạc khi đang phát, vòng đếm khi đang tập trung.
+
+- Nở ra báo vài giây khi đổi bài, chỉnh âm lượng, hết giờ tập trung, mất hoặc có mạng lại, cắm hoặc rút sạc.
+- Rê chuột vào hoặc bấm để mở bảng nhạc; nút tròn ở góc chuyển sang bảng giờ và bộ đếm tập trung.
+- Tự cất lên khi cửa sổ đang dùng che chỗ đó: đưa chuột chạm giữa mép trên khoảng nửa giây để gọi xuống. Không hiện khi xem phim, chơi game toàn màn hình.
+- Tắt cả tính năng hoặc riêng phần tự cất trong bảng cài đặt.
 
 ## Menu Start
 
@@ -38,6 +48,7 @@ App nghe bàn phím ở mức hệ thống chỉ để biết phím Windows có 
 - `src/Host.cs`, `src/Panel.cs`: bố cục, khay, bảng cài đặt, menu, hộp thoại.
 - `src/Start.cs`: menu Start, danh sách app, phím Windows.
 - `src/Dock.cs`, `src/Taskbar.cs`: dock, danh sách cửa sổ, ẩn và trả lại taskbar.
+- `src/Island.cs`: Dynamic Island và bộ đếm tập trung dùng chung.
 - `src/Clock.cs`, `src/Music.cs`, `src/SystemCard.cs`, `src/Files.cs`: từng widget. `src/Lunar.cs`: âm lịch, theo thuật toán của Hồ Ngọc Đức.
 
 Kính của widget dựng từ file hình nền nên không khớp với hình nền động. Cấu hình lưu ở `%LocalAppData%\SuperWidgets`. App không tự kết nối mạng.

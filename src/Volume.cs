@@ -23,7 +23,29 @@ namespace SuperWidgets
             [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool m);
         }
 
+        [ComImport, Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IMeter { [PreserveSig] int GetPeakValue(out float f); }
+        [ThreadStatic] static IEndpoint kept; [ThreadStatic] static IMeter meter; [ThreadStatic] static DateTime at;
+        // Mở thiết bị mất công nên giữ lại vài giây; hết hạn thì mở lại để theo kịp khi đổi loa, tai nghe
         static IEndpoint Open()
+        {
+            if (kept != null && (DateTime.UtcNow - at).TotalSeconds < 3) return kept;
+            at = DateTime.UtcNow; meter = null; return kept = Open0();
+        }
+        // Mức âm thanh đang phát, 0..1
+        public static float Peak()
+        {
+            Open(); float f;
+            try
+            {
+                if (meter == null) { IDevice d; object o; Guid id = typeof(IMeter).GUID; if (((IEnumerator)new Enumerator()).GetDefaultAudioEndpoint(0, 1, out d) != 0 || d.Activate(ref id, 23, IntPtr.Zero, out o) != 0) return 0; meter = (IMeter)o; }
+                if (meter.GetPeakValue(out f) == 0) return f;
+                kept = null; return 0;
+            }
+            catch (COMException) { meter = null; return 0; }
+        }
+
+        static IEndpoint Open0()
         {
             try
             {
@@ -37,16 +59,21 @@ namespace SuperWidgets
         public static bool Read(out float level, out bool mute)
         {
             level = 0; mute = false;
-            IEndpoint e = Open();
-            return e != null && e.GetScalar(out level) == 0 && e.GetMute(out mute) == 0;
+            for (int i = 0; i < 2; i++)
+            {
+                IEndpoint e = Open(); if (e == null) return false;
+                if (e.GetScalar(out level) == 0 && e.GetMute(out mute) == 0) return true;
+                kept = null; // vừa rút loa hay tai nghe: mở thiết bị mặc định mới
+            }
+            return false;
         }
         public static void Set(float v)
         {
-            IEndpoint e = Open();
+            kept = null; IEndpoint e = Open(); // chỉnh thì luôn chỉnh đúng thiết bị mặc định hiện tại
             if (e == null) return;
             e.SetScalar(Math.Max(0, Math.Min(1, v)), IntPtr.Zero);
             if (v > 0) e.SetMute(false, IntPtr.Zero);
         }
-        public static void Mute(bool m) { IEndpoint e = Open(); if (e != null) e.SetMute(m, IntPtr.Zero); }
+        public static void Mute(bool m) { kept = null; IEndpoint e = Open(); if (e != null) e.SetMute(m, IntPtr.Zero); }
     }
 }

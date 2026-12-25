@@ -20,16 +20,18 @@ namespace SuperWidgets
         protected bool Sticky;     // hộp thoại: không tự đóng khi bấm ra ngoài
         public static DateTime LostAt; static GlassPopup open;
         public static void CloseOpen() { if (open != null && !open.Sticky) open.Dismiss(); }
-        public GlassPopup(double w, double h, double radius) : base(w, h, radius, 1)
+        public GlassPopup(double w, double h, double radius, double zoom = 1) : base(w, h, radius, zoom)
         {
             Topmost = true; ShowActivated = true; Title = "SuperWidgets";
             Deactivated += delegate { if (!Sticky && !Leaving) { LostAt = DateTime.UtcNow; Outside = true; Dismiss(); } };
             PreviewKeyDown += delegate(object s, KeyEventArgs e) { if (Leaving) e.Handled = true; };
-            Closed += delegate { if (open == this) open = null; };
-            PreviewKeyDown += delegate(object s, KeyEventArgs e) { if (e.Key == Key.Escape) { e.Handled = true; Dismiss(); } };
+            Closed += delegate { if (open == this) open = before != null && !before.Leaving ? before : null; };
+            PreviewKeyDown += delegate(object s, KeyEventArgs e) { if (e.Key == Key.Escape) { e.Handled = true; Escape(); } };
         }
         protected override int ExStyle { get { return 0x80; } }
-        public void Dismiss() { if (!Leaving) Leave(null); }
+        protected virtual void Escape() { Dismiss(); }
+        GlassPopup before; // cửa sổ mở ra cửa sổ này (ví dụ Start mở menu con)
+        public virtual void Dismiss() { if (!Leaving) Leave(null); }
 
         public void OpenAt(int x, int y) { Open(x, y); }
         // Mở từ con trỏ, lật hướng nếu sát mép
@@ -48,7 +50,7 @@ namespace SuperWidgets
 
         void Open(int x, int y)
         {
-            X = x; Y = y; open = this;
+            X = x; Y = y; before = open; open = this;
             Rectangle scr = Forms.Screen.FromRectangle(CardPx).Bounds, r = Rectangle.Intersect(Rectangle.Inflate(CardPx, 80, 80), scr);
             using (Bitmap b = new Bitmap(r.Width, r.Height, System.Drawing.Imaging.PixelFormat.Format32bppRgb))
             {
@@ -87,7 +89,7 @@ namespace SuperWidgets
     class SettingsPanel : GlassPopup
     {
         const double W = 340;
-        public SettingsPanel(Host h) : base(W, 727, 30)
+        public SettingsPanel(Host h) : base(W, 727, 30, Math.Min(1, (Forms.Screen.FromPoint(Forms.Cursor.Position).WorkingArea.Height / Dpi - 24) / 727)) // màn hình thấp thì thu nhỏ cho vừa
         {
             TextBlock title = Ui.At(Root, Ui.Text("SuperWidgets", 19, true, Pal.Text), 22, 16, 200, 30);
             double y = 56;

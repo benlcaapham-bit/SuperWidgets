@@ -136,7 +136,12 @@ namespace SuperWidgets
         public static int Ask()
         {
             System.Threading.EventWaitHandle e;
-            if (System.Threading.EventWaitHandle.TryOpenExisting(@"Local\SuperWidgets.Restore", out e)) { e.Set(); e.Close(); return 0; }
+            if (System.Threading.EventWaitHandle.TryOpenExisting(@"Local\SuperWidgets.Restore", out e)) 
+            {
+                e.Set(); e.Close();
+                for (int i = 0; i < 30 && File.Exists(file); i++) System.Threading.Thread.Sleep(100);
+                if (!File.Exists(file)) return 0; // không thì app đang treo: tự trả lại luôn
+            }
             RestoreAll(); return 0;
         }
 

@@ -193,11 +193,13 @@ namespace SuperWidgets
         }
         public void Pin(string id, string name)
         {
+            string launch = "shell:AppsFolder\\" + id;
             string aumid, exe; Windows0.ReadLink("shell:AppsFolder\\" + id, out aumid, out exe);
-            Win w = new Win { Aumid = exe.Length > 0 ? "" : id, Exe = exe };
-            App a = apps.Find(delegate(App q) { return !q.Gone && (Same(q, w) || string.Equals(q.Aumid, id, StringComparison.OrdinalIgnoreCase)); });
+            if (aumid.Length > 0) id = aumid;
+            App a = apps.Find(delegate(App q) { return !q.Gone && string.Equals(q.Aumid, id, StringComparison.OrdinalIgnoreCase); });
+            if (a == null && exe.Length > 0 && !Web(id) && !Carrier(exe)) a = apps.Find(delegate(App q) { return !q.Gone && !Web(q.Aumid) && string.Equals(q.Exe, exe, StringComparison.OrdinalIgnoreCase); });
             if (a != null) { if (a.Pinned) { Bounce(a, 1); return; } a.Pinned = true; }
-            else { a = Make(new App { Aumid = id, Exe = exe, Launch = "shell:AppsFolder\\" + id, Name = name, Pinned = true }); apps.Add(a); a.Show.Jump(0); a.Show.To(1); }
+            else { a = Make(new App { Aumid = id, Exe = exe, Launch = launch, Name = name, Pinned = true }); apps.Add(a); a.Show.Jump(0); a.Show.To(1); }
             SavePins(); Sync();
         }
         void SavePins()
@@ -206,14 +208,17 @@ namespace SuperWidgets
             try { Directory.CreateDirectory(Config.Dir); File.WriteAllLines(pins, l.ToArray()); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
 
+        static bool Web(string aumid) { return aumid.IndexOf("_crx_", StringComparison.OrdinalIgnoreCase) >= 0; }
+        // Chương trình chạy hộ app khác: trùng file chạy không có nghĩa là cùng một app
+        static bool Carrier(string exe) { return Array.IndexOf(new[] { "chrome_proxy.exe", "msedge_proxy.exe", "brave_proxy.exe", "cmd.exe", "powershell.exe", "mmc.exe", "javaw.exe", "java.exe", "wscript.exe", "rundll32.exe", "explorer.exe", "control.exe" }, Path.GetFileName(exe).ToLowerInvariant()) >= 0; }
         static bool Same(App a, Win w)
         {
             if (w.Aumid.Length == 0 && w.Exe.Length == 0) return a.Lone == w.H; // app của tài khoản khác: không đọc được gì, nhận theo cửa sổ
             // Mỗi hồ sơ Chrome/Edge/Brave có mã riêng nhưng vẫn là một trình duyệt; app web cài từ trình duyệt thì đứng riêng
             string exe = Path.GetFileName(w.Exe).ToLowerInvariant();
-            if ((exe == "chrome.exe" || exe == "msedge.exe" || exe == "brave.exe") && w.Aumid.IndexOf("_crx_", StringComparison.OrdinalIgnoreCase) < 0 && a.Aumid.IndexOf("_crx_", StringComparison.OrdinalIgnoreCase) < 0) return string.Equals(a.Exe, w.Exe, StringComparison.OrdinalIgnoreCase);
+            if ((exe == "chrome.exe" || exe == "msedge.exe" || exe == "brave.exe") && !Web(w.Aumid) && !Web(a.Aumid)) return string.Equals(a.Exe, w.Exe, StringComparison.OrdinalIgnoreCase);
             // Zalo, Discord…: lối tắt trỏ tới bản khởi động, còn cửa sổ thuộc bản cùng tên trong thư mục con theo phiên bản
-            if (a.Exe.Length > 0 && exe.Length > 0 && w.Aumid.IndexOf("_crx_", StringComparison.OrdinalIgnoreCase) < 0 && string.Equals(Path.GetFileName(a.Exe), exe, StringComparison.OrdinalIgnoreCase) && w.Exe.StartsWith(Path.GetDirectoryName(a.Exe) + "\\", StringComparison.OrdinalIgnoreCase)) return true;
+            if (a.Exe.Length > 0 && exe.Length > 0 && !Web(w.Aumid) && !Web(a.Aumid) && string.Equals(Path.GetFileName(a.Exe), exe, StringComparison.OrdinalIgnoreCase) && w.Exe.StartsWith(Path.GetDirectoryName(a.Exe) + "\\", StringComparison.OrdinalIgnoreCase)) return true;
             if (a.Aumid.Length > 0 && w.Aumid.Length > 0) return string.Equals(a.Aumid, w.Aumid, StringComparison.OrdinalIgnoreCase);
             return a.Exe.Length > 0 && string.Equals(a.Exe, w.Exe, StringComparison.OrdinalIgnoreCase);
         }
@@ -233,7 +238,7 @@ namespace SuperWidgets
                 App a = apps.Find(delegate(App q) { return !q.Gone && Same(q, w); });
                 if (a == null)
                 {
-                    a = Make(new App { Lone = w.H, Aumid = w.Aumid, Exe = w.Exe, Name = NameOf(w), Launch = w.Exe.EndsWith("ApplicationFrameHost.exe", StringComparison.OrdinalIgnoreCase) || w.Exe.Length == 0 ? "shell:AppsFolder\\" + w.Aumid : w.Exe });
+                    a = Make(new App { Lone = w.H, Aumid = w.Aumid, Exe = w.Exe, Name = NameOf(w), Launch = Web(w.Aumid) || w.Exe.EndsWith("ApplicationFrameHost.exe", StringComparison.OrdinalIgnoreCase) || w.Exe.Length == 0 ? "shell:AppsFolder\\" + w.Aumid : w.Exe });
                     apps.Add(a); a.Show.Jump(0); a.Show.To(1);
                 }
                 a.Wins.Add(w);

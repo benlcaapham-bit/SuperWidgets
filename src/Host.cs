@@ -52,18 +52,16 @@ namespace SuperWidgets
 
         // ---------- Menu Start ----------
 
-        StartMenu start; DateTime startShut;
+        StartMenu start;
         public void UseStart() { if (Config.On("start", true)) WinKey.On(ear.Handle); else WinKey.Off(ear.Handle); }
         // Trả false nếu người dùng muốn dùng Start gốc
         public bool ToggleStart()
         {
             if (!Config.On("start", true)) return false;
             if (start != null && !start.Leaving) { start.Dismiss(); return true; }
-            if ((DateTime.UtcNow - startShut).TotalMilliseconds < 250) return true;
             Rectangle a = Forms.Screen.PrimaryScreen.WorkingArea; double d = GlassWindow.Dpi;
             Point at = dock != null ? dock.StartAt : new Point(a.X + (int)(16 * d), a.Bottom - (int)(12 * d));
             start = new StartMenu(this, StartMenu.Tall((at.Y - a.Top) / d - 16)); Rectangle c = start.CardPx;
-            start.Closed += delegate { startShut = DateTime.UtcNow; };
             start.OpenAt(Math.Max(a.Left + 8, Math.Min(a.Right - 8 - c.Width, at.X)), at.Y - c.Height);
             return true;
         }

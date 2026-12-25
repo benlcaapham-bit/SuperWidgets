@@ -127,7 +127,7 @@ namespace SuperWidgets
             if ((DateTime.UtcNow - at).TotalMinutes < 3 || Interlocked.Exchange(ref busy, 1) == 1) return;
             Thread t = new Thread(delegate()
             {
-                try { Load(); at = DateTime.UtcNow; Action l = Loaded; if (l != null) l(); }
+                try { bool fresh = Load(); at = DateTime.UtcNow; Action l = Loaded; if (fresh && l != null) l(); }
                 catch (COMException) { }
                 catch (Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { }
                 catch (IOException) { }
@@ -137,7 +137,7 @@ namespace SuperWidgets
             t.SetApartmentState(ApartmentState.STA); t.IsBackground = true; t.Start();
         }
 
-        static void Load()
+        static bool Load()
         {
             dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application"));
             List<AppInfo> l = new List<AppInfo>(); Dictionary<string, AppInfo> byName = new Dictionary<string, AppInfo>();
@@ -159,8 +159,12 @@ namespace SuperWidgets
             f.Sort(delegate(FileInfo a, FileInfo b) { return b.CreationTimeUtc.CompareTo(a.CreationTimeUtc); });
             List<AppInfo> r = new List<AppInfo>();
             foreach (FileInfo x in f) { AppInfo a; if (r.Count == 6 || (DateTime.UtcNow - x.CreationTimeUtc).TotalDays > 30) break; if (byName.TryGetValue(Path.GetFileNameWithoutExtension(x.Name), out a) && !a.Minor && !r.Contains(a)) r.Add(a); }
-            all = l; recent = r;
+            // Không đổi gì thì thôi, để danh sách đang xem không bị dựng lại
+            StringBuilder key = new StringBuilder(); foreach (AppInfo a in l) key.Append(a.Id).Append("|"); key.Append("#"); foreach (AppInfo a in r) key.Append(a.Id).Append('|');
+            bool same = key.ToString() == sign; sign = key.ToString(); all = l; recent = r;
+            return !same;
         }
+        static string sign;
 
         // Điểm khớp; 0 = không khớp
         static int Score(AppInfo a, string q, string[] words)
@@ -234,7 +238,7 @@ namespace SuperWidgets
         static Thumbs icons; static event Action IconReady;
         readonly Host host; readonly TextBox box = new TextBox(); readonly TextBlock cue; readonly Segments tabs; readonly Grid page = new Grid(); readonly double bodyH;
         readonly List<KeyValuePair<Image, string>> waiting = new List<KeyValuePair<Image, string>>();
-        List<string> pins; Sheet sheet; readonly List<Tap> hits = new List<Tap>(); readonly List<Action> acts = new List<Action>(); int sel; bool finding;
+        List<string> pins; Sheet sheet; readonly List<Tap> hits = new List<Tap>(); readonly List<Action> acts = new List<Action>(); readonly List<string> names = new List<string>(); int sel; bool finding;
 
         public static double Tall(double free) { return Math.Max(420, Math.Min(660, free)); }
 
@@ -257,7 +261,7 @@ namespace SuperWidgets
             Foot(height - 62);
             Show(Pinned(), 0);
 
-            Action ready = delegate { Fill(); }; Action loaded = delegate { Dispatcher.BeginInvoke((Action)delegate { if (Leaving) return; if (box.Text.Length > 0) Search(); else Show(tabs.Selected == 0 ? Pinned() : Everything(), 0); }); };
+            Action ready = delegate { Fill(); }; Action loaded = delegate { Dispatcher.BeginInvoke((Action)delegate { if (Leaving) return; if (box.Text.Length > 0) { string was = sel < names.Count ? names[sel] : null; Search(); int i = names.IndexOf(was); if (i > 0) Mark(i); } else Show(tabs.Selected == 0 ? Pinned() : Everything(), 0); }); };
             IconReady += ready; AppList.Loaded += loaded; Closed += delegate { IconReady -= ready; AppList.Loaded -= loaded; };
             Loaded += delegate { box.Focus(); }; Activated += delegate { box.Focus(); };
             AppList.Refresh();
@@ -339,7 +343,7 @@ namespace SuperWidgets
             string q = box.Text.Trim(); bool on = q.Length > 0;
             if (!on) { if (finding) { finding = false; tabs.IsHitTestVisible = true; Ui.Fade(tabs, 1, 0.2); Show(tabs.Selected == 0 ? Pinned() : Everything(), 0); } return; }
             if (!finding) { finding = true; tabs.IsHitTestVisible = false; Ui.Fade(tabs, 0.35, 0.2); }
-            hits.Clear(); acts.Clear(); waiting.Clear(); sel = 0; Canvas list = new Canvas(); double y = 0; string f = AppList.Plain(q);
+            hits.Clear(); acts.Clear(); names.Clear(); waiting.Clear(); sel = 0; Canvas list = new Canvas(); double y = 0; string f = AppList.Plain(q);
             List<AppInfo> l = AppList.Find(q); int room = (int)(bodyH / 52) - 3;
             for (int i = 0; i < Math.Min(l.Count, Math.Max(2, room)); i++) { AppInfo a = l[i]; Tap t = Line(list, ref y, a.Name, "Ứng dụng", Pic(a, 32), delegate { Open(a, false); }); t.MouseRightButtonUp += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; Menu(a); }; }
             for (int i = 0; i < settings.GetLength(0) && y + 52 * 3 <= bodyH; i++) { if (f.Length < 2 || !settings[i, 1].Contains(f)) continue; string to = settings[i, 2]; Line(list, ref y, settings[i, 0], "Cài đặt", Glyph("M8,0 V4 M8,12 V16 M0,8 H4 M12,8 H16 M8,4.6 A3.4,3.4 0 1 1 7.9,4.6"), delegate { Go(to); }); }
@@ -353,15 +357,14 @@ namespace SuperWidgets
         {
             Tap t = new Tap(Pal.Fill, 16, 0); t.Width = W - 2 * Side; t.Height = 48; Canvas.SetLeft(t, Side); Canvas.SetTop(t, y); y += 52;
             Ui.At(t, icon, 12, 8, 32, 32); Ui.At(t, Ui.Text(name, 14.5, false, Pal.Text), 58, 0, 400, 48); TextBlock k = Ui.At(t, Ui.Text(kind, 12, false, Pal.Dim), W - 2 * Side - 136, 0, 120, 48); k.TextAlignment = TextAlignment.Right;
-            t.Click += act; host0.Children.Add(t); hits.Add(t); acts.Add(act); return t;
+            t.Click += act; host0.Children.Add(t); hits.Add(t); acts.Add(act); names.Add(name); return t;
         }
         void Mark(int i) { if (hits.Count == 0) return; sel = Math.Max(0, Math.Min(hits.Count - 1, i)); for (int k = 0; k < hits.Count; k++) hits[k].SetRest(k == sel ? 1 : 0); }
 
         void Keys(object s, KeyEventArgs e)
         {
             if (Leaving) return;
-            if (e.Key == Key.Escape && box.Text.Length > 0) { e.Handled = true; box.Clear(); }
-            else if (e.Key == Key.Down && finding) { e.Handled = true; Mark(sel + 1); }
+            if (e.Key == Key.Down && finding) { e.Handled = true; Mark(sel + 1); }
             else if (e.Key == Key.Up && finding) { e.Handled = true; Mark(sel - 1); }
             else if (e.Key == Key.Enter && finding && sel < acts.Count) { e.Handled = true; acts[sel](); }
             else if (e.Key == Key.Tab && !finding) { e.Handled = true; tabs.Select(1 - tabs.Selected); Show(tabs.Selected == 0 ? Pinned() : Everything(), tabs.Selected == 0 ? -60 : 60); }
@@ -373,11 +376,15 @@ namespace SuperWidgets
         void Open(AppInfo a, bool admin) { Dismiss(); Launch.Run(a.Launch, admin); }
 
         static KeyValuePair<string, Action> Do(string s, Action a) { return new KeyValuePair<string, Action>(s, a); }
-        // Mở menu con mà không làm Start đóng lại; bấm ra ngoài thì đóng cả hai
+        protected override void Escape() { if (box.Text.Length > 0) box.Clear(); else Dismiss(); }
+        // Đóng Start thì menu con (nhất là menu nguồn) phải đóng theo
+        public override void Dismiss() { GlassMenu m = sub; sub = null; if (m != null) m.Dismiss(); base.Dismiss(); }
+        GlassMenu sub;
+        // Mở menu con mà không làm Start đóng lại; bấm ra ngoài cả hai thì đóng cả hai
         void Sub(List<KeyValuePair<string, Action>> l, System.Drawing.Point at)
         {
-            Sticky = true; GlassMenu m = new GlassMenu(l);
-            m.Closed += delegate { Sticky = false; if (Leaving) return; if (m.Outside) Dismiss(); else { Activate(); box.Focus(); } };
+            Sticky = true; if (sub != null) sub.Dismiss(); GlassMenu m = sub = new GlassMenu(l);
+            m.Closed += delegate { if (sub != m) return; sub = null; Sticky = false; if (Leaving) return; if (m.Outside && !IsActive) Dismiss(); else { Activate(); box.Focus(); } };
             m.Popup(at);
         }
         void Menu(AppInfo a)

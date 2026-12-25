@@ -53,12 +53,7 @@ namespace SuperWidgets
         {
             X = x; Y = y; before = open; open = this;
             Rectangle scr = Forms.Screen.FromRectangle(CardPx).Bounds, r = Rectangle.Intersect(Rectangle.Inflate(CardPx, 80, 80), scr);
-            using (Bitmap b = new Bitmap(r.Width, r.Height, System.Drawing.Imaging.PixelFormat.Format32bppRgb))
-            {
-                try { using (Graphics g = Graphics.FromImage(b)) g.CopyFromScreen(r.X, r.Y, 0, 0, b.Size); }
-                catch (System.ComponentModel.Win32Exception) { }
-                SetBackdrop(new Backdrop(b, r));
-            }
+            bool ok; using (Bitmap b = Capture.Take(r, out ok)) SetBackdrop(new Backdrop(b, r));
             Show(); MoveCard(x, y);
             SetForegroundWindow(Hwnd); Activate();
             Appear();

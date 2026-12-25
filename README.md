@@ -21,7 +21,7 @@ Kéo vùng trống để di chuyển; quăng tay thì widget trôi tiếp rồi 
 - Bấm để mở, chuyển hoặc thu nhỏ; rê chuột để xem trước cửa sổ; bấm chuột giữa hoặc Shift + bấm để mở cửa sổ mới.
 - Bên phải là khay hệ thống (hiện tạm taskbar gốc), mạng, âm lượng (cuộn để chỉnh) và giờ.
 - Không dùng thì dock tự trượt xuống dưới; đẩy chuột xuống mép dưới màn hình là nó trượt lên. Muốn dock luôn hiện thì tắt "Tự ẩn dock khi không dùng" trong bảng cài đặt.
-- Dock chỉ nằm ở màn hình chính.
+- Mỗi màn hình có một dock riêng, tự ẩn hiện độc lập và dùng chung danh sách app ghim. Phím Windows mở menu Start ở màn hình đang có con trỏ. Widget và Dynamic Island không bị nhân đôi.
 
 **Taskbar gốc** chỉ được làm trong suốt và chuyển sang chế độ tự ẩn, không sửa gì trong Explorer. Trạng thái cũ được ghi lại trước; khi thoát, tắt máy, hoặc app chết đột ngột thì một tiến trình canh chừng trả lại như cũ. Nếu vẫn chưa thấy taskbar, chạy `SuperWidgets.exe --restore`.
 

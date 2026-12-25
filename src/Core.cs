@@ -50,6 +50,41 @@ namespace SuperWidgets
         public static void Set(string k, bool v) { Set(k, v ? "1" : "0"); }
     }
 
+    // Chụp một phần màn hình theo toạ độ của app. Màn hình có tỉ lệ phóng khác màn hình chính thì toạ độ app thấy
+    // không phải điểm ảnh thật, nên phải quy đổi rồi mới chụp, nếu không ảnh sẽ lệch chỗ.
+    static class Capture
+    {
+        [StructLayout(LayoutKind.Sequential)] struct RECT { public int L, T, R, B; }
+        [StructLayout(LayoutKind.Sequential)] struct MONITORINFO { public int cb; public RECT All, Work; public int flags; }
+        [DllImport("user32")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
+        [DllImport("user32")] static extern IntPtr MonitorFromPoint(Point p, int f);
+        [DllImport("user32", CharSet = CharSet.Unicode)] static extern bool GetMonitorInfoW(IntPtr m, ref MONITORINFO i);
+        [DllImport("user32")] static extern IntPtr GetDC(IntPtr h);
+        [DllImport("user32")] static extern int ReleaseDC(IntPtr h, IntPtr dc);
+        [DllImport("gdi32")] static extern int SetStretchBltMode(IntPtr dc, int m);
+        [DllImport("gdi32")] static extern bool StretchBlt(IntPtr to, int x, int y, int w, int h, IntPtr from, int sx, int sy, int sw, int sh, int op);
+
+        // ok = false: màn hình đang khoá, ảnh trả về màu đen
+        public static Bitmap Take(Rectangle r, out bool ok)
+        {
+            Rectangle s = System.Windows.Forms.Screen.FromRectangle(r).Bounds; IntPtr m = MonitorFromPoint(new Point(s.X + s.Width / 2, s.Y + s.Height / 2), 2);
+            Bitmap b = new Bitmap(r.Width, r.Height, PixelFormat.Format32bppRgb);
+            using (Graphics g = Graphics.FromImage(b))
+            {
+                IntPtr to = g.GetHdc(), old = SetThreadDpiAwarenessContext(new IntPtr(-4)), dc = IntPtr.Zero; // -4: thấy điểm ảnh thật của từng màn hình
+                try
+                {
+                    MONITORINFO i = new MONITORINFO(); i.cb = Marshal.SizeOf(typeof(MONITORINFO)); ok = GetMonitorInfoW(m, ref i);
+                    double kx = (i.All.R - i.All.L) / (double)s.Width, ky = (i.All.B - i.All.T) / (double)s.Height;
+                    dc = GetDC(IntPtr.Zero); SetStretchBltMode(to, 4);
+                    ok = ok && StretchBlt(to, 0, 0, r.Width, r.Height, dc, i.All.L + (int)Math.Round((r.X - s.X) * kx), i.All.T + (int)Math.Round((r.Y - s.Y) * ky), (int)Math.Round(r.Width * kx), (int)Math.Round(r.Height * ky), 0xCC0020);
+                }
+                finally { if (dc != IntPtr.Zero) ReleaseDC(IntPtr.Zero, dc); if (old != IntPtr.Zero) SetThreadDpiAwarenessContext(old); g.ReleaseHdc(to); }
+            }
+            return b;
+        }
+    }
+
     // Hình nền được dựng đúng cách Windows đang hiển thị, để kính khúc xạ đúng phần phía sau nó.
     static class Wallpaper
     {

@@ -23,7 +23,7 @@ using Image = System.Windows.Controls.Image;
 
 namespace SuperWidgets
 {
-    // Thanh dock kính ở mép dưới: app ghim, cửa sổ đang mở, giờ, mạng, âm lượng.
+    // Thanh dock kính ở mép dưới, mỗi màn hình một thanh: app ghim, cửa sổ đang mở, giờ, mạng, âm lượng.
     class Dock : GlassWindow
     {
         [DllImport("user32")] static extern void keybd_event(byte vk, byte scan, int f, IntPtr x);
@@ -45,27 +45,27 @@ namespace SuperWidgets
         readonly Tap start; readonly Roll time; readonly TextBlock date; readonly System.Windows.Shapes.Path net, sound; readonly TextBlock power; double rightW;
         readonly Spring width, slide, bubbleShow, bubbleX;
         readonly DispatcherTimer soon = new DispatcherTimer(), watch = new DispatcherTimer(), rest = new DispatcherTimer(), look = new DispatcherTimer();
-        double mouse = -1; App over; Preview preview; bool shown = true, reserved, live; Rectangle screen;
+        double mouse = -1; App over; Preview preview; bool shown = true, reserved, live; Rectangle screen; readonly bool main;
         IntPtr front;
 
-        public Dock(Host h) : base(600, H, 24, 1, (Forms.Screen.PrimaryScreen.Bounds.Width / Dpi - 600) / 2, Room)
+        public Dock(Host h, Forms.Screen on) : base(600, H, 24, 1, (on.Bounds.Width / Dpi - 600) / 2, Room)
         {
-            host = h; Topmost = true; Title = "SuperWidgets dock"; screen = Forms.Screen.PrimaryScreen.Bounds;
+            host = h; Topmost = true; Title = "SuperWidgets dock"; screen = on.Bounds; main = on.Primary;
             icons = new Thumbs((int)Math.Round(IconW * 1.36 * Dpi), delegate { Dispatcher.BeginInvoke((Action)Pictures); }, 4);
             Root.ClipToBounds = false; row.IsHitTestVisible = true;
             row.HorizontalAlignment = HorizontalAlignment.Left; Root.Children.Add(row);
 
             start = Ui.At(Root, new Tap(Pal.Fill, 15, 0), Side, 6, StartW, 48);
             Grid win = new Grid(); win.IsHitTestVisible = false; win.Children.Add(Ui.Icon("M0,0 H9 V9 H0 Z M11,0 H20 V9 H11 Z M0,11 H9 V20 H0 Z M11,11 H20 V20 H11 Z", Pal.Accent, 0)); start.Children.Add(win);
-            start.Click += delegate { if (!host.ToggleStart()) Key(0x5B); };
+            start.Click += delegate { if (!host.ToggleStart(this)) Key(0x5B); };
             start.MouseRightButtonUp += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; Key(0x5B, 0x58); }; // Win + X
 
             line.Width = 1; line.Background = Pal.Track; line.IsHitTestVisible = false; Ui.At(Root, line, 0, 14, 1, 32);
             right.HorizontalAlignment = HorizontalAlignment.Right; right.VerticalAlignment = VerticalAlignment.Top; right.Height = H; right.Margin = new Thickness(0, 0, Side, 0); Root.Children.Add(right);
             Tap tray = Ui.At(right, new Tap(Pal.Fill, 14, 0), 0, 13, 28, 34); tray.Children.Add(Ui.Icon("M0,5 L5,0 L10,5", Pal.Text, 1.9)); tray.Click += Taskbar.Peek; Hint(tray, "Khay hệ thống");
-            Tap wifi = Ui.At(right, new Tap(Pal.Fill, 14, 0), 28, 13, 32, 34); net = Ui.Icon("M0,0", Pal.Text, 1.8); wifi.Children.Add(net); wifi.Click += host.ToggleQuick; Hint(wifi, "Cài đặt nhanh");
+            Tap wifi = Ui.At(right, new Tap(Pal.Fill, 14, 0), 28, 13, 32, 34); net = Ui.Icon("M0,0", Pal.Text, 1.8); wifi.Children.Add(net); wifi.Click += delegate { host.ToggleQuick(this); }; Hint(wifi, "Cài đặt nhanh");
             Tap vol = Ui.At(right, new Tap(Pal.Fill, 14, 0), 60, 13, 34, 34); sound = Ui.Icon("M0,0", Pal.Text, 1.6); sound.Width = 17; sound.Height = 15; vol.Children.Add(sound); Hint(vol, "Âm lượng: cuộn để chỉnh, bấm để mở khay");
-            vol.Click += host.ToggleQuick;
+            vol.Click += delegate { host.ToggleQuick(this); };
             vol.MouseWheel += delegate(object s, MouseWheelEventArgs e) { e.Handled = true; float v; bool m; if (Volume.Read(out v, out m)) { Volume.Set(v + Math.Sign(e.Delta) * 0.02f); Speaker(); Bubble(vol, "Âm lượng " + (int)Math.Round(Math.Max(0, Math.Min(1, v + Math.Sign(e.Delta) * 0.02)) * 100)); } };
             power = Ui.Text("", 12.5, true, Pal.Text);
             Tap clock = Ui.At(right, new Tap(Pal.Fill, 14, 0), 96, 8, 66, 44); StackPanel two = new StackPanel(); two.VerticalAlignment = VerticalAlignment.Center; two.IsHitTestVisible = false; clock.Children.Add(two);
@@ -115,6 +115,8 @@ namespace SuperWidgets
         // Góc dưới bên phải của khay cài đặt nhanh
         public System.Drawing.Point QuickAt { get { return new System.Drawing.Point(X + CardPx.Width, HomeY - (int)(12 * Dpi)); } }
         public System.Drawing.Point StartAt { get { return new System.Drawing.Point(X, HomeY - (int)(12 * Dpi)); } }
+        public Rectangle Area { get { return Forms.Screen.FromRectangle(screen).WorkingArea; } }
+        public bool Under(System.Drawing.Point p) { return screen.Contains(p); }
         int HomeY { get { return Bottom - Gap - (int)Math.Round(H * Dpi); } }
         bool Auto { get { return Config.On("dockhide", true); } }
 
@@ -142,8 +144,6 @@ namespace SuperWidgets
         public void Place()
         {
             if (Hwnd == IntPtr.Zero || Leaving) return;
-            Rectangle now = Forms.Screen.PrimaryScreen.Bounds;
-            if (now != screen) { host.RebuildDock(); return; }
             Reserve(!Auto);
             if (shown) MoveCard(X, HomeY); else if (!slide.Moving) slide.Jump(Away);
             if (!(Auto && shown && caught)) SetBackdrop(host.WallAt(CardPx)); // đang nổi trên một cửa sổ thì giữ nền đã chụp
@@ -156,7 +156,7 @@ namespace SuperWidgets
         bool caught;
         // Cất xong thì ẩn hẳn, vì phía dưới có thể là một màn hình khác
         void See(bool on) { ((UIElement)Content).Visibility = on ? Visibility.Visible : Visibility.Hidden; }
-        bool Filled() { IntPtr f = Windows0.GetForegroundWindow(); return !Shellish(f) && Windows0.Bounds(f).Contains(screen) && !Windows0.Maximized(f); }
+        bool Filled() { IntPtr f = Windows0.GetForegroundWindow(); return !Shellish(f) && Windows0.Fills(f, screen, main); }
         // Cất nhãn tên trước khi mở bảng kính, để nhãn không lọt vào ảnh nền của kính
         public void Quiet(Action then)
         {
@@ -172,8 +172,8 @@ namespace SuperWidgets
             {
                 // Dock sắp trượt lên trên một cửa sổ: lấy đúng hình đang ở dưới nó làm nền kính
                 Rectangle r = Rectangle.Intersect(Rectangle.Inflate(new Rectangle(X, HomeY, CardPx.Width, CardPx.Height), 200, 80), screen);
-                using (Bitmap b = new Bitmap(r.Width, r.Height, System.Drawing.Imaging.PixelFormat.Format32bppRgb))
-                    try { using (Graphics g = Graphics.FromImage(b)) g.CopyFromScreen(r.X, r.Y, 0, 0, b.Size); SetBackdrop(new Backdrop(b, r)); caught = true; } catch (System.ComponentModel.Win32Exception) { }
+                bool ok;
+                using (Bitmap b = Capture.Take(r, out ok)) if (ok) { SetBackdrop(new Backdrop(b, r)); caught = true; }
             }
             slide.Damping = show ? 0.82 : 1;
             if (show) See(true); slide.Done = null; slide.To(show ? 0 : Away);
@@ -186,10 +186,10 @@ namespace SuperWidgets
         void Watch()
         {
             GlassWindow.POINT p; GetCursorPos(out p);
-            Taskbar.Keep(Taskbar.Peeking && p.Y > screen.Bottom - 70 * Dpi);
+            // Taskbar gốc là chung cho mọi màn hình nên chỉ một dock trông nó
+            if (main) Taskbar.Keep(Taskbar.Peeking && p.Y > Forms.Screen.FromPoint(new System.Drawing.Point(p.X, p.Y)).Bounds.Bottom - 70 * Dpi);
             IntPtr f = Windows0.GetForegroundWindow(); bool shell = Shellish(f);
-            Rectangle w = shell ? Rectangle.Empty : Windows0.Bounds(f);
-            bool full = !shell && w.Contains(screen) && !Windows0.Maximized(f), edge = p.Y >= screen.Bottom - 2 && p.X >= screen.Left && p.X < screen.Right;
+            bool full = !shell && Windows0.Fills(f, screen, main), edge = p.Y >= screen.Bottom - Brim && p.X >= screen.Left && p.X < screen.Right;
             Rectangle me = new Rectangle(X - 10, HomeY - 10, CardPx.Width + 20, screen.Bottom - HomeY + 10);
             bool busy = IsMouseOver || (preview != null && !preview.Leaving) || (shown && me.Contains(p.X, p.Y));
             if (Taskbar.Peeking) Slide(false);
@@ -198,18 +198,20 @@ namespace SuperWidgets
             {
                 // Tự ẩn: chỉ hiện khi đang dùng, rời ra một nhịp mới trượt xuống
                 filled = full;
-                if ((shown && (busy || edge)) || host.StartOpen || (shown && GlassPopup.Any)) used = DateTime.UtcNow;
-                if (host.StartOpen) Slide(true); else if ((DateTime.UtcNow - used).TotalMilliseconds > 450) Slide(false);
+                bool starting = host.StartOpenAt(this);
+                if ((shown && (busy || edge)) || starting || (shown && GlassPopup.Any)) used = DateTime.UtcNow;
+                if (starting) Slide(true); else if ((DateTime.UtcNow - used).TotalMilliseconds > 450) Slide(false);
             }
         }
 
+        int Brim { get { return main ? 2 : 4; } } // màn hình khác tỉ lệ phóng: toạ độ chuột bị quy đổi nên có thể hụt một hai điểm
         DateTime used, edgeAt = DateTime.MaxValue; bool filled;
         // Đẩy chuột xuống mép dưới là gọi dock lên ngay; đang toàn màn hình thì phải giữ một nhịp để không bật nhầm
         void Look()
         {
             if (shown || Taskbar.Peeking) { edgeAt = DateTime.MaxValue; return; }
             GlassWindow.POINT p; GetCursorPos(out p);
-            if (p.Y < screen.Bottom - 2 || p.Y >= screen.Bottom || p.X < screen.Left || p.X >= screen.Right || Forms.Control.MouseButtons != Forms.MouseButtons.None) { // đang kéo thả thì không bật
+            if (p.Y < screen.Bottom - Brim || p.Y >= screen.Bottom || p.X < screen.Left || p.X >= screen.Right || Forms.Control.MouseButtons != Forms.MouseButtons.None) { // đang kéo thả thì không bật
                 edgeAt = DateTime.MaxValue; return; }
             if (edgeAt == DateTime.MaxValue) edgeAt = DateTime.UtcNow;
             if (filled && (DateTime.UtcNow - edgeAt).TotalMilliseconds < 400) return;
@@ -218,9 +220,23 @@ namespace SuperWidgets
 
         // ---------- App và cửa sổ ----------
 
-        void LoadPins()
+        void LoadPins() { apps.AddRange(ReadPins().ConvertAll<App>(Make)); }
+        // Dock ở màn hình khác vừa đổi app ghim: xếp lại theo file, giữ nguyên icon đang có
+        public void Repin()
         {
-            string[] l = null;
+            List<App> next = new List<App>();
+            foreach (App p in ReadPins())
+            {
+                App a = apps.Find(delegate(App q) { return !q.Gone && !next.Contains(q) && q.Launch == p.Launch && q.Aumid == p.Aumid; });
+                if (a == null) { a = Make(p); a.Show.Jump(0); a.Show.To(1); }
+                a.Pinned = true; next.Add(a);
+            }
+            foreach (App a in apps) if (!next.Contains(a)) { a.Pinned = false; next.Add(a); }
+            apps.Clear(); apps.AddRange(next); Sync();
+        }
+        static List<App> ReadPins()
+        {
+            List<App> r = new List<App>(); string[] l = null;
             try { if (File.Exists(pins)) l = File.ReadAllLines(pins); } catch (IOException) { } catch (UnauthorizedAccessException) { }
             if (l == null)
             {
@@ -229,7 +245,8 @@ namespace SuperWidgets
                 if (Directory.Exists(dir)) foreach (string p in Directory.GetFiles(dir, "*.lnk")) { string a, x; Windows0.ReadLink(p, out a, out x); f.Add(a + "|" + x + "|" + p + "|" + Path.GetFileNameWithoutExtension(p)); }
                 l = f.ToArray();
             }
-            foreach (string s in l) { string[] p = s.Split('|'); if (p.Length == 4 && p[2].Length > 0) apps.Add(Make(new App { Aumid = p[0], Exe = p[1], Launch = p[2], Name = p[3], Pinned = true })); }
+            foreach (string s in l) { string[] p = s.Split('|'); if (p.Length == 4 && p[2].Length > 0) r.Add(new App { Aumid = p[0], Exe = p[1], Launch = p[2], Name = p[3], Pinned = true }); }
+            return r;
         }
         public void Pin(string id, string name)
         {
@@ -245,7 +262,7 @@ namespace SuperWidgets
         void SavePins()
         {
             List<string> l = new List<string>(); foreach (App a in apps) if (a.Pinned) l.Add(a.Aumid + "|" + a.Exe + "|" + a.Launch + "|" + a.Name.Replace('|', ' '));
-            try { Directory.CreateDirectory(Config.Dir); File.WriteAllLines(pins, l.ToArray()); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            try { Directory.CreateDirectory(Config.Dir); File.WriteAllLines(pins, l.ToArray()); host.PinsChanged(this); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
 
         static bool Web(string aumid) { return aumid.IndexOf("_crx_", StringComparison.OrdinalIgnoreCase) >= 0; }
@@ -387,7 +404,7 @@ namespace SuperWidgets
                 w.Tick += delegate { w.Stop(); if (over == a) OpenPreview(a); }; w.Start();
                 return;
             }
-            preview = new Preview(a.Name, a.Wins, icons, a.Pic.Source, new System.Drawing.Point(X + (int)((a.Home + Cell / 2) * Dpi), HomeY - (int)(14 * Dpi)), delegate { return IsMouseOver && over != null; });
+            preview = new Preview(a.Name, a.Wins, icons, a.Pic.Source, new System.Drawing.Point(X + (int)((a.Home + Cell / 2) * Dpi), HomeY - (int)(14 * Dpi)), screen, delegate { return IsMouseOver && over != null; });
         }
 
         void Click(App a, bool fresh)
@@ -454,14 +471,14 @@ namespace SuperWidgets
         readonly List<Win> wins; readonly Func<bool> held; readonly DispatcherTimer t = new DispatcherTimer(); DateTime away = DateTime.MaxValue;
         readonly Dictionary<IntPtr, Tap> cards = new Dictionary<IntPtr, Tap>();
         const double RowH = TH + Head + 12;
-        static int Fit { get { return Math.Max(1, (int)((Forms.Screen.PrimaryScreen.Bounds.Width / Dpi - 60) / (TW + 8))); } }
-        static int Across(List<Win> w) { return Math.Min(w.Count, Fit); }
-        static int Down(List<Win> w) { return Math.Min((w.Count + Fit - 1) / Fit, Math.Max(1, (int)((Forms.Screen.PrimaryScreen.Bounds.Height / Dpi - 160) / RowH))); }
+        static int Fits(Rectangle s) { return Math.Max(1, (int)((s.Width / Dpi - 60) / (TW + 8))); }
+        static int Across(List<Win> w, Rectangle s) { return Math.Min(w.Count, Fits(s)); }
+        static int Down(List<Win> w, Rectangle s) { return Math.Min((w.Count + Fits(s) - 1) / Fits(s), Math.Max(1, (int)((s.Height / Dpi - 160) / RowH))); }
 
-        public Preview(string name, List<Win> list, Thumbs icons, ImageSource icon, System.Drawing.Point at, Func<bool> held) : base(16 + Across(list) * (TW + 8), Down(list) * RowH + 14, 26, 1)
+        public Preview(string name, List<Win> list, Thumbs icons, ImageSource icon, System.Drawing.Point at, Rectangle s, Func<bool> held) : base(16 + Across(list, s) * (TW + 8), Down(list, s) * RowH + 14, 26, 1)
         {
-            wins = new List<Win>(list); this.held = held; Topmost = true; Title = "SuperWidgets preview";
-            for (int i = 0; i < Math.Min(wins.Count, Fit * Down(wins)); i++)
+            wins = new List<Win>(list); this.held = held; Topmost = true; Title = "SuperWidgets preview"; int Fit = Fits(s);
+            for (int i = 0; i < Math.Min(wins.Count, Fit * Down(wins, s)); i++)
             {
                 Win w = wins[i]; Tap c = Ui.At(Root, new Tap(Pal.Fill, 18, 0), 12 + i % Fit * (TW + 8), 9 + i / Fit * RowH, TW, TH + Head + 8); cards[w.H] = c;
                 TextBlock l = Ui.At(c, Ui.Text(w.Title, 12.5, true, Pal.Text), 12, 3, TW - 46, Head);
@@ -477,11 +494,10 @@ namespace SuperWidgets
                     Dispatcher.BeginInvoke((Action)delegate { if (Leaving) return; ImageBrush i2 = new ImageBrush(b); i2.Stretch = Stretch.Uniform; pic.Child = null; pic.Background = i2; pic.Opacity = 0; Ui.Fade(pic, 1, 0.18); });
                 });
             }
-            Rectangle s = Forms.Screen.PrimaryScreen.Bounds; System.Drawing.Size z = CardPx.Size;
+            System.Drawing.Size z = CardPx.Size;
             X = Math.Max(s.Left + 10, Math.Min(s.Right - 10 - z.Width, at.X - z.Width / 2)); Y = at.Y - z.Height;
             Rectangle r = Rectangle.Intersect(Rectangle.Inflate(CardPx, 60, 60), s);
-            using (Bitmap b = new Bitmap(r.Width, r.Height, System.Drawing.Imaging.PixelFormat.Format32bppRgb))
-            { try { using (Graphics g = Graphics.FromImage(b)) g.CopyFromScreen(r.X, r.Y, 0, 0, b.Size); } catch (System.ComponentModel.Win32Exception) { } SetBackdrop(new Backdrop(b, r)); }
+            bool ok; using (Bitmap b = Capture.Take(r, out ok)) SetBackdrop(new Backdrop(b, r));
             Show(); MoveCard(X, Y); Appear();
             t.Interval = TimeSpan.FromMilliseconds(80); t.Tick += delegate { Check(); }; t.Start();
         }

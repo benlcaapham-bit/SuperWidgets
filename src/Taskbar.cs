@@ -70,8 +70,13 @@ namespace SuperWidgets
         // Mép trên của taskbar gốc nếu nó đang hiện ở cạnh dưới màn hình, không thì trả về mép dưới
         public static int Floor(System.Drawing.Rectangle screen)
         {
-            RECT r; if (hidden || Main == IntPtr.Zero || !GetWindowRect(Main, out r)) return screen.Bottom;
-            return r.R - r.L > r.B - r.T && r.T > screen.Top + screen.Height / 2 && r.T < screen.Bottom - 8 ? r.T : screen.Bottom;
+            if (hidden) return screen.Bottom;
+            foreach (IntPtr h in Bars())
+            {
+                RECT r; if (!GetWindowRect(h, out r) || r.L >= screen.Right || r.R <= screen.Left) continue; // taskbar của màn hình khác
+                if (r.R - r.L > r.B - r.T && r.T > screen.Top + screen.Height / 2 && r.T < screen.Bottom - 8) return r.T;
+            }
+            return screen.Bottom;
         }
 
         // Gọi định kỳ: Explorer khởi động lại sẽ tạo taskbar mới
@@ -273,6 +278,15 @@ namespace SuperWidgets
         {
             RECT r; if (DwmGetWindowAttribute(h, 9, out r, 16) != 0) GetWindowRect(h, out r);
             return System.Drawing.Rectangle.FromLTRB(r.L, r.T, r.R, r.B);
+        }
+
+        // Đang phủ kín màn hình (xem phim, chơi game). DWM trả toạ độ thật, chỉ khớp với toạ độ của app ở màn hình chính;
+        // màn hình khác tỉ lệ phóng thì phải dùng GetWindowRect, vốn đã được Windows quy đổi.
+        public static bool Fills(IntPtr h, System.Drawing.Rectangle screen, bool primary)
+        {
+            if (Maximized(h)) return false;
+            if (primary) return Bounds(h).Contains(screen);
+            RECT r; return GetWindowRect(h, out r) && System.Drawing.Rectangle.FromLTRB(r.L - 2, r.T - 2, r.R + 2, r.B + 2).Contains(screen);
         }
 
         // Ảnh nhỏ của cửa sổ. Gọi ở luồng nền; cửa sổ treo hoặc đang thu nhỏ thì trả null.

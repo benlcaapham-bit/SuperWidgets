@@ -1,6 +1,6 @@
 # SuperWidgets
 
-Widget kính lỏng (Liquid Glass) thanh dock và Dynamic Island cho Windows 10: đồng hồ, âm lịch, tập trung, nhạc, hệ thống, file trên desktop, và dock thay taskbar. Cùng phong cách với SuperFind.
+Widget kính lỏng (Liquid Glass) thanh dock và Dynamic Island cho Windows 10: đồng hồ, âm lịch, tập trung, nhạc, hệ thống, file trên desktop, và dock thay taskbar. Có sẵn SuperFind để tìm file trên cả máy.
 
 ## Cài đặt
 
@@ -11,7 +11,7 @@ Không cần cài thêm gì: trình biên dịch có sẵn trong Windows (.NET F
 - **Đồng hồ lớn**, **Đồng hồ và lịch** (kèm âm lịch Việt Nam, bộ đếm tập trung 25/5/15 phút)
 - **Nhạc**: bài đang phát của Spotify, trình duyệt…, ảnh bìa, phát/dừng, chuyển bài, tua
 - **Hệ thống**: CPU, RAM, ổ đĩa, mạng, âm lượng, pin
-- **File**: nội dung Desktop, ảnh thu nhỏ, kéo thả để chép, đổi tên, cho vào Thùng rác; nút kính lúp gọi SuperFind
+- **File**: nội dung Desktop, ảnh thu nhỏ, kéo thả để chép, đổi tên, cho vào Thùng rác; nút kính lúp mở ô tìm file
 
 Kéo vùng trống để di chuyển; quăng tay thì widget trôi tiếp rồi hít vào chỗ gần nhất.
 
@@ -42,9 +42,26 @@ Viên kính nhỏ ở giữa mép trên màn hình chính. Bình thường là g
 
 ## Menu Start
 
-Bấm nút Windows trên dock hoặc phím Windows để mở. Gõ là tìm ngay ứng dụng (không cần dấu, gõ tắt được), trang cài đặt, file (qua SuperFind nếu đang chạy) hoặc trên web. Nhấp phải vào app để ghim vào Start hay dock, chạy quyền quản trị, gỡ cài đặt. Tắt "Menu Start kính" trong bảng cài đặt để dùng lại menu của Windows.
+Bấm nút Windows trên dock hoặc phím Windows để mở. Gõ là tìm ngay ứng dụng (không cần dấu, gõ tắt được), trang cài đặt, file (chuyển sang ô tìm file) hoặc trên web. Nhấp phải vào app để ghim vào Start hay dock, chạy quyền quản trị, gỡ cài đặt. Tắt "Menu Start kính" trong bảng cài đặt để dùng lại menu của Windows.
 
 App nghe bàn phím ở mức hệ thống chỉ để biết phím Windows có được bấm một mình hay không, không ghi lại phím nào. Khi cửa sổ đang dùng chạy quyền quản trị, Windows không cho app nghe nên menu gốc sẽ hiện.
+
+## Tìm file
+
+Tìm ứng dụng, file và thư mục trên cả máy, chỉ theo tên. Mở bằng Alt+Space (phím này đã bị chiếm thì Ctrl+Shift+Space), nút kính lúp ở widget File, hoặc dòng "Tìm file" trong menu Start.
+
+| Phím | Tác dụng |
+|---|---|
+| Enter | Mở |
+| Ctrl+Enter | Mở thư mục chứa |
+| Ctrl+C | Chép đường dẫn |
+| Tab | Đổi bộ lọc |
+| Esc | Ẩn |
+
+- Không cần gõ dấu. Nhiều từ: mỗi từ phải có trong tên file hoặc tên thư mục cha. `"cụm từ"` tìm đúng cụm; `.pdf` tìm theo đuôi.
+- Lần đầu app quét các ổ đĩa, có thể mất hơn một phút, và tìm được ngay trên phần đã quét. Muốn thấy cả thư mục bị Windows chặn thì bấm "Quét cả thư mục bị chặn" trong bảng cài đặt: một tiến trình phụ quét bằng quyền quản trị rồi thoát.
+- Chỉ quét ổ cố định, không quét USB và ổ mạng. Chỉ mục lưu ở `%LocalAppData%\SuperWidgets\find`, không gửi đi đâu.
+- Tắt "Tìm file trên máy" trong bảng cài đặt thì phần này dừng hẳn.
 
 ## Cách hoạt động
 
@@ -56,6 +73,7 @@ App nghe bàn phím ở mức hệ thống chỉ để biết phím Windows có 
 - `src/Dock.cs`, `src/Taskbar.cs`: dock, danh sách cửa sổ, ẩn và trả lại taskbar.
 - `src/Quick.cs`: khay cài đặt nhanh, Wi-Fi, Bluetooth, độ sáng.
 - `src/Island.cs`: Dynamic Island và bộ đếm tập trung dùng chung.
+- `src/Find.cs`, `src/Find/`: tìm file, lấy từ SuperFind. Chạy ở tiến trình riêng (`SuperWidgets.exe --find`) để lỗi ở đây không kéo theo dock và widget.
 - `src/Clock.cs`, `src/Music.cs`, `src/SystemCard.cs`, `src/Files.cs`: từng widget. `src/Lunar.cs`: âm lịch, theo thuật toán của Hồ Ngọc Đức.
 
 Kính của widget dựng từ file hình nền nên không khớp với hình nền động. Cấu hình lưu ở `%LocalAppData%\SuperWidgets`. App không tự kết nối mạng.

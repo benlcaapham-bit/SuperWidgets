@@ -92,6 +92,8 @@ namespace SuperWidgets
             return true;
         }
 
+        public void UseFind() { if (Config.On("find", true)) FindFiles.On(); else FindFiles.Off(); }
+
         public double Zoom { get { return Config.Int("scale", 100) / 100.0; } }
         double Px { get { return Zoom * GlassWindow.Dpi; } }
 
@@ -108,6 +110,7 @@ namespace SuperWidgets
             Player.Start(); Focus0.Ended += Rang;
             RebuildDock(); RebuildIsland();
             UseStart(); AppList.Refresh();
+            UseFind();
             Build();
             if (Config.On("hideicons", false)) ShowIcons(false);
             SystemEvents.DisplaySettingsChanged += delegate { Later(); };
@@ -143,7 +146,7 @@ namespace SuperWidgets
         void OnSecond()
         {
             if (rebuild > 0 && (Desktop.IconList() != IntPtr.Zero || --rebuild == 0)) { rebuild = 0; if (dock != null) { dock.Forget(); RebuildDock(); } Build(); if (Config.On("hideicons", false)) ShowIcons(false); }
-            Focus0.Tick();
+            Focus0.Tick(); FindFiles.Tick();
             if (dock != null) dock.Tick();
             if (island != null) island.Tick();
             foreach (Widget w in Widgets.ToArray()) {
@@ -355,7 +358,7 @@ namespace SuperWidgets
             Ending = true;
             second.Stop(); settle.Stop(); front.Stop(); UnhookWinEvent(hook);
             if (island != null) island.End(); Player.Stop();
-            Restore(); Bright.Clear();
+            Restore(); Bright.Clear(); FindFiles.Off();
             tray.Visible = false; tray.Dispose(); WinKey.Off(ear.Handle);
             if (dock != null) dock.End();
             foreach (Widget w in Widgets) { w.Stop(); w.Leave(null); }

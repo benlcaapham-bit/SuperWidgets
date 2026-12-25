@@ -347,7 +347,7 @@ namespace SuperWidgets
             List<AppInfo> l = AppList.Find(q); int room = (int)(bodyH / 52) - 3;
             for (int i = 0; i < Math.Min(l.Count, Math.Max(2, room)); i++) { AppInfo a = l[i]; Tap t = Line(list, ref y, a.Name, "Ứng dụng", Pic(a, 32), delegate { Open(a, false); }); t.MouseRightButtonUp += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; Menu(a); }; }
             for (int i = 0; i < settings.GetLength(0) && y + 52 * 3 <= bodyH; i++) { if (f.Length < 2 || !settings[i, 1].Contains(f)) continue; string to = settings[i, 2]; Line(list, ref y, settings[i, 0], "Cài đặt", Glyph("M8,0 V4 M8,12 V16 M0,8 H4 M12,8 H16 M8,4.6 A3.4,3.4 0 1 1 7.9,4.6"), delegate { Go(to); }); }
-            if (y + 52 <= bodyH && FindFiles.Ready) Line(list, ref y, "Tìm file “" + Cut(q) + "”", "SuperFind", Glyph("M2,0 H9 L13,4 V15 H2 Z M9,0 V4 H13"), delegate { Dismiss(); FindFiles.Open(q); });
+            if (y + 52 <= bodyH && FindFiles.Ready) Line(list, ref y, "Tìm file “" + Cut(q) + "”", "Trên máy", Glyph("M2,0 H9 L13,4 V15 H2 Z M9,0 V4 H13"), delegate { Dismiss(); FindFiles.Open(q); });
             if (y + 52 <= bodyH) Line(list, ref y, "Tìm “" + Cut(q) + "” trên web", "Google", Glyph("M7.5,0 A7.5,7.5 0 1 1 7.4,0 M0,7.5 H15 M7.5,0 C2.5,4 2.5,11 7.5,15 M7.5,0 C12.5,4 12.5,11 7.5,15"), delegate { Go("https://www.google.com/search?q=" + Uri.EscapeDataString(q)); });
             page.Children.Clear(); page.Children.Add(list); Fill(); Mark(0);
         }
@@ -438,32 +438,5 @@ namespace SuperWidgets
             return r;
         }
         void SavePins() { try { Directory.CreateDirectory(Config.Dir); File.WriteAllLines(file, pins.ToArray()); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
-    }
-
-    // Chuyển câu tìm sang SuperFind: gọi cửa sổ lên rồi gõ hộ
-    static class FindFiles
-    {
-        [DllImport("user32")] static extern bool AllowSetForegroundWindow(int pid);
-        [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr h, StringBuilder s, int n);
-        [StructLayout(LayoutKind.Sequential)] struct INPUT { public int type; int pad; public short vk, scan; public int flags, time; int pad2; public IntPtr extra; long pad3; }
-        [DllImport("user32")] static extern uint SendInput(uint n, INPUT[] i, int cb);
-        public static bool Ready { get { EventWaitHandle e; if (!EventWaitHandle.TryOpenExisting(@"Local\SuperFind.Show", out e)) return false; e.Close(); return true; } }
-        public static void Open(string q)
-        {
-            Thread t = new Thread(delegate()
-            {
-                EventWaitHandle e; if (!EventWaitHandle.TryOpenExisting(@"Local\SuperFind.Show", out e)) return;
-                AllowSetForegroundWindow(-1); e.Set(); e.Close();
-                for (int i = 0; i < 40; i++)
-                {
-                    Thread.Sleep(50); StringBuilder s = new StringBuilder(64); GetWindowTextW(Windows0.GetForegroundWindow(), s, 64);
-                    if (s.ToString() != "SuperFind") continue; // chỉ gõ khi đúng cửa sổ SuperFind đang nhận phím
-                    Thread.Sleep(60); List<INPUT> l = new List<INPUT>();
-                    foreach (char c in q) { l.Add(new INPUT { type = 1, scan = (short)c, flags = 4 }); l.Add(new INPUT { type = 1, scan = (short)c, flags = 6 }); }
-                    SendInput((uint)l.Count, l.ToArray(), Marshal.SizeOf(typeof(INPUT))); return;
-                }
-            });
-            t.IsBackground = true; t.Start();
-        }
     }
 }

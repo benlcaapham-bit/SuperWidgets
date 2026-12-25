@@ -15,12 +15,16 @@ namespace SuperWidgets
     {
         // --test                       kiểm thử
         // --restore                    trả lại taskbar và icon desktop của Windows
+        // --find                       tìm file, do tiến trình chính mở và ra lệnh qua stdin
+        // --index <file>               quét toàn máy rồi thoát (chạy với quyền quản trị)
         // --guard <pid>                canh tiến trình chính, tự chạy khi ẩn taskbar
         // --shader <Glass.hlsl> <Glass.ps>   biên dịch lại shader sau khi sửa
         [STAThread]
         static int Main(string[] args)
         {
             if (args.Length > 0 && args[0] == "--test") return Tests.Run();
+            if (args.Length == 1 && args[0] == "--find") return SuperFind.Finder.Run();
+            if (args.Length == 2 && args[0] == "--index") return SuperFind.Engine.BuildFull(args[1]);
             if (args.Length == 2 && args[0] == "--guard") return Taskbar.Watch(int.Parse(args[1]));
             if (args.Length > 0 && args[0] == "--restore") return Taskbar.Ask();
             if (args.Length == 2 && args[0] == "--spawn") return Taskbar.Spawn(args[1]);
@@ -115,6 +119,7 @@ namespace SuperWidgets
             FilesCard.MoveTo(w + @"\b.txt", w + @"\d.txt", false); Check(File.ReadAllText(w + @"\d.txt") == "b", "đổi tên file");
             Readable(); Springs();
             float v; bool m; Check(Volume.Read(out v, out m), "đọc âm lượng: " + (v * 100).ToString("0"));
+            fails += SuperFind.Tests.Run("test-work");
             Console.WriteLine(fails == 0 ? "TẤT CẢ ĐẠT" : fails + " LỖI");
             return fails;
         }

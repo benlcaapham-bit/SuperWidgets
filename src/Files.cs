@@ -105,7 +105,6 @@ namespace SuperWidgets
     {
         [DllImport("shlwapi", CharSet = CharSet.Unicode)] static extern int StrCmpLogicalW(string a, string b);
         [DllImport("shell32", CharSet = CharSet.Unicode)] static extern int SHObjectProperties(IntPtr h, int type, string path, string page);
-        [DllImport("user32")] static extern bool AllowSetForegroundWindow(int pid);
 
         class Item { public string Name, Path; public bool Dir; public long Stamp; }
         class Cell { public Item It; public Tap Box; public Image Pic; public int Index; }
@@ -132,7 +131,7 @@ namespace SuperWidgets
             title = Ui.At(Root, Ui.Text("Desktop", 17, true, Pal.Text), 20, 10, 330, 34); TranslateTransform tt = new TranslateTransform(); title.RenderTransform = tt;
             backShow = new Spring(0, 0.36, 0.84, delegate(double v) { back.Opacity = Math.Max(0, Math.Min(1, v)); tt.X = 36 * v; }); back.Opacity = 0; back.IsHitTestVisible = false;
             count = Ui.At(Root, Ui.Text("", 12, false, Pal.Dim), 410, 10, 90, 34); count.TextAlignment = TextAlignment.Right;
-            find = Ui.At(Root, new Tap(Pal.Fill, 17, 0), W - 48, 10, 34, 34); find.Children.Add(Ui.Icon("M5.5,0 A5.5,5.5 0 1 1 5.4,0 M9.6,9.6 L14,14", Pal.Text, 2)); find.Click += OpenSuperFind;
+            find = Ui.At(Root, new Tap(Pal.Fill, 17, 0), W - 48, 10, 34, 34); find.Children.Add(Ui.Icon("M5.5,0 A5.5,5.5 0 1 1 5.4,0 M9.6,9.6 L14,14", Pal.Text, 2)); find.Click += delegate { FindFiles.Open(null); };
             Ui.At(Root, view, 0, HeadH, W, H - HeadH - 6); view.ClipToBounds = true; view.Background = Brushes.Transparent;
             LinearGradientBrush m = new LinearGradientBrush(); m.StartPoint = new Point(0, 0); m.EndPoint = new Point(0, 1);
             m.GradientStops.Add(fadeTop); m.GradientStops.Add(new GradientStop(Colors.Black, 0.055)); m.GradientStops.Add(new GradientStop(Colors.Black, 0.945)); m.GradientStops.Add(fadeBottom); view.OpacityMask = m;
@@ -148,7 +147,7 @@ namespace SuperWidgets
 
         public override void Start() { Root.AllowDrop = true; Go(Desk, 0); }
         public override void Stop() { later.Stop(); Unwatch(); thumbs.Stop(); }
-        public override void Tick() { bool on = SuperFind(); if ((find.Visibility == Visibility.Visible) != on) find.Visibility = on ? Visibility.Visible : Visibility.Hidden; }
+        public override void Tick() { bool on = FindFiles.Ready; if ((find.Visibility == Visibility.Visible) != on) find.Visibility = on ? Visibility.Visible : Visibility.Hidden; }
 
         bool Root0 { get { return string.Equals(dir, Desk, StringComparison.OrdinalIgnoreCase); } }
 
@@ -299,21 +298,6 @@ namespace SuperWidgets
             double to = scroll.Target - e.Delta / 120.0 * CH * 1.05, end = Math.Max(0, Math.Min(Max, to));
             if (end == scroll.Target && Math.Abs(scroll.Value - end) < 2) { scroll.Damping = 0.7; scroll.To(end, -Math.Sign(e.Delta) * 260); return; }
             scroll.Damping = 1; scroll.To(end);
-        }
-
-        static bool SuperFind()
-        {
-            EventWaitHandle ev;
-            if (!EventWaitHandle.TryOpenExisting(@"Local\SuperFind.Show", out ev)) return false;
-            ev.Close(); return true;
-        }
-
-        void OpenSuperFind()
-        {
-            EventWaitHandle ev;
-            if (!EventWaitHandle.TryOpenExisting(@"Local\SuperFind.Show", out ev)) return;
-            AllowSetForegroundWindow(-1);
-            ev.Set(); ev.Close();
         }
 
         void Try(Action a)

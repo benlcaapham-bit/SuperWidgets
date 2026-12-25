@@ -42,10 +42,11 @@ namespace SuperWidgets
         const double MaxW = 400, MaxH = 210, Gap = 8;
         readonly Host host; readonly Player player;
         readonly Grid stage = new Grid(); readonly Spring w, h, slide;
-        readonly DispatcherTimer watch = new DispatcherTimer(), hover = new DispatcherTimer(), leave = new DispatcherTimer(), news = new DispatcherTimer(), pulse = new DispatcherTimer();
+        readonly DispatcherTimer watch = new DispatcherTimer(), hover = new DispatcherTimer(), leave = new DispatcherTimer(), news = new DispatcherTimer(), pulse = new DispatcherTimer(), ghost = new DispatcherTimer();
         Rectangle screen; string state = ""; bool open, telling, tucked, full, held, clock; DateTime edgeAt = DateTime.MaxValue;
         Action refresh; // cập nhật phần đang hiện, mỗi giây
-        BitmapSource artSeen; string songSeen; bool started;
+        BitmapSource artSeen; string songSeen, pageSong; bool started; DateTime born; double reach; IntPtr top; static int owed; // phiên vừa xong mà chưa báo được vì đang toàn màn hình
+       
         float volSeen = -1; bool muteSeen; int netSeen = -1; bool? powerSeen; volatile int netNow = -1; int beat;
         readonly List<Border> bars = new List<Border>();
 
@@ -55,13 +56,15 @@ namespace SuperWidgets
             Root.Children.Add(stage);
             w = new Spring(84, 0.40, 0.72, delegate { Size0(); }); h = new Spring(30, 0.40, 0.76, delegate { Size0(); });
             slide = new Spring(0, 0.42, 0.84, delegate(double v) { MoveCard(X, (int)Math.Round(screen.Y + Gap * Dpi + v)); });
-            Size0();
-            Root.MouseEnter += delegate { leave.Stop(); if (!open) hover.Start(); }; Root.MouseLeave += delegate { hover.Stop(); if (!held) leave.Start(); };
-            Root.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; hover.Stop(); if (!open) Expand(); };
+            Centre = screen.X + screen.Width / 2.0; Size0();
+            Root.MouseEnter += delegate { leave.Stop(); reach = 0; if (Asking) news.Stop(); else if (!open) hover.Start(); };
+            Root.MouseLeave += delegate { hover.Stop(); if (Asking) news.Start(); if (!held) leave.Start(); };
+            Root.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; hover.Stop(); if (!open && !Asking) Expand(); };
             Root.MouseRightButtonUp += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; host.OpenPanel(); };
-            hover.Interval = TimeSpan.FromMilliseconds(170); hover.Tick += delegate { hover.Stop(); Expand(); };
-            leave.Interval = TimeSpan.FromMilliseconds(420); leave.Tick += delegate { if (Near()) return; leave.Stop(); if (IsMouseOver || held) return; open = clock = false; Rest(); };
-            news.Tick += delegate { news.Stop(); telling = false; if (!open) Rest(); };
+            hover.Interval = TimeSpan.FromMilliseconds(170); hover.Tick += delegate { hover.Stop(); if (!Asking) Expand(); };
+            leave.Interval = TimeSpan.FromMilliseconds(420); leave.Tick += delegate { if (Near()) return; leave.Stop(); if (IsMouseOver || held) return; open = clock = false; reach = 0; Rest(); };
+            ghost.Interval = TimeSpan.FromMilliseconds(50); ghost.Tick += delegate { Ghost(); };
+            news.Tick += delegate { if (Asking && IsMouseOver) return; news.Stop(); telling = false; if (!open) Rest(); };
             watch.Interval = TimeSpan.FromMilliseconds(200); watch.Tick += delegate { Watch(); };
             pulse.Interval = TimeSpan.FromMilliseconds(90); pulse.Tick += delegate { Pulse(); };
         }
@@ -70,14 +73,36 @@ namespace SuperWidgets
         public void Begin()
         {
             X = screen.X + (int)((screen.Width - CardW * Dpi) / 2); Y = screen.Y + (int)(Gap * Dpi);
-            Show(); MoveCard(X, Y); Place(); Rest(); Appear();
+            bool up = Covered(); born = DateTime.UtcNow; Show(); MoveCard(X, Y); Place(); Rest();
+            if (up) { tucked = true; slide.Jump(Away); See(false); } // đang bị che thì nằm sẵn ở trên, không chớp ra
+            Appear();
             player.Changed += Music; Focus0.Ended += Done; Music(); watch.Start(); started = true;
         }
-        public void End() { player.Changed -= Music; Focus0.Ended -= Done; foreach (DispatcherTimer t in new[] { watch, hover, leave, news, pulse }) t.Stop(); Leave(null); }
+        public void End() { player.Changed -= Music; Focus0.Ended -= Done; foreach (DispatcherTimer t in new[] { watch, hover, leave, news, pulse, ghost }) t.Stop(); Leave(null); }
         public void Place()
         {
             if (Forms.Screen.PrimaryScreen.Bounds != screen) { host.RebuildIsland(); return; }
-            SetBackdrop(host.WallAt(CardPx));
+            SetBackdrop(host.WallAt(screen));
+        }
+
+        // Đang hỏi người dùng (hết giờ, có nút bấm): không tin nào khác được chen vào
+        bool Asking { get { return telling && state == "done"; } }
+        public bool Full { get { return full; } }
+
+        // Bóng đổ quanh kính vẫn chặn chuột vì cửa sổ trong suốt tính theo từng điểm ảnh, nên con trỏ ở ngoài kính thì cho xuyên qua
+        [System.Runtime.InteropServices.DllImport("user32")] static extern int GetWindowLongW(IntPtr h, int i);
+        [System.Runtime.InteropServices.DllImport("user32")] static extern int SetWindowLongW(IntPtr h, int i, int v);
+        protected override IntPtr Hook(IntPtr h, int msg, IntPtr w0, IntPtr l, ref bool done)
+        {
+            if (msg == 0x84 && !held && !ghost.IsEnabled && !OnCard()) { SetWindowLongW(Hwnd, -20, GetWindowLongW(Hwnd, -20) | 0x20); ghost.Start(); done = true; return new IntPtr(-1); }
+            return IntPtr.Zero;
+        }
+        bool OnCard() { POINT p; GetCursorPos(out p); return CardPx.Contains(p.X, p.Y); }
+        void Ghost()
+        {
+            POINT p; GetCursorPos(out p); Rectangle c = CardPx;
+            if (!c.Contains(p.X, p.Y) && Rectangle.Inflate(c, (int)(M * Dpi), (int)(M * Dpi)).Contains(p.X, p.Y)) return;
+            ghost.Stop(); SetWindowLongW(Hwnd, -20, GetWindowLongW(Hwnd, -20) & ~0x20);
         }
 
         // Mép trên đứng yên, viên kính nở ra hai bên và xuống dưới
@@ -141,7 +166,7 @@ namespace SuperWidgets
 
         void Tell(string id, double sec, double tw, double th, FrameworkElement e)
         {
-            if (Leaving || full || open || !started) return;
+            if (Leaving || full || open || !started || (Asking && id != "done")) return;
             telling = true; bars.Clear(); Put(id, tw, th, e, null); Tuck(false);
             news.Stop(); news.Interval = TimeSpan.FromSeconds(sec); news.Start();
         }
@@ -157,37 +182,40 @@ namespace SuperWidgets
             Dispatcher.BeginInvoke((Action)delegate
             {
                 if (Leaving) return;
+                if (open && held) return; // đang kéo thanh tua; trình phát báo lại mỗi giây
                 Track t = player.Current; BitmapSource a = player.Art; string song = t == null ? null : t.Title + "\n" + t.Artist; bool art = a != artSeen; artSeen = a;
                 if (Playing(player) != null && song != songSeen)
                 {
-                    bool first = songSeen == null; songSeen = song;
+                    bool first = songSeen == null && (DateTime.UtcNow - born).TotalSeconds < 5; /* đang phát sẵn lúc mở app */ songSeen = song;
                     if (!first) { if (open) Expand(); else ShowSong(t); return; }
                 }
                 if (art && state == "song" && t != null) { ShowSong(t); return; } // ảnh bìa tới sau tên bài
-                if (art && open) { Expand(); return; }
+                if (open && (art || Key(t) != pageSong)) { Expand(); return; }
                 if (art && state.StartsWith("rest")) state = "";
                 if (open) { if (refresh != null) refresh(); } else Rest();
             });
         }
+        static string Key(Track t) { return t == null ? "" : t.Title + "\n" + t.Artist + "\n" + t.App; }
         void ShowSong(Track t)
         {
             Grid g = new Grid(); Border c = Cover(48, 13); Ui.At(g, c, 11, 11, 48, 48);
             Ui.At(g, Ui.Text(t.Title, 14.5, true, Pal.Text), 71, 14, 216, 22); Ui.At(g, Ui.Text(t.Artist.Length > 0 ? t.Artist : t.App, 12.5, false, Pal.Dim), 71, 36, 216, 18);
-            telling = false; Tell("song", 3.2, 340, 70, g); if (state == "song") Wave(g);
+            Tell("song", 3.2, 340, 70, g); if (state == "song") Wave(g);
         }
 
         void ShowVolume(float v, bool m)
         {
-            if (state == "volume" && telling && volBar != null) { volBar.Set(m ? 0 : v); volText.Text = m ? "tắt" : (v * 100).ToString("0"); news.Stop(); news.Start(); return; }
+            if (state == "volume" && telling && volBar != null && volMute == m) { volBar.Set(m ? 0 : v); volText.Text = m ? "tắt" : (v * 100).ToString("0"); news.Stop(); news.Start(); return; }
             Grid g = new Grid(); System.Windows.Shapes.Path i = Ui.Icon("M0,5.5 H3 L7,2 V14 L3,10.5 H0 Z " + (m ? "M11,5.5 L16,10.5 M16,5.5 L11,10.5" : "M10.5,5 A4.2,4.2 0 0 1 10.5,11"), Pal.Text, 1.7); i.Width = 18; i.Height = 16; Ui.At(g, i, 18, 14, 18, 16);
             volBar = Ui.At(g, new Meter(Pal.Track, Pal.Accent, 158, 6, false), 48, 19, 158, 6); volText = Ui.At(g, Ui.Text(m ? "tắt" : (v * 100).ToString("0"), 13, true, Pal.Text), 212, 0, 32, 43); volText.TextAlignment = TextAlignment.Right;
-            volBar.Set(m ? 0 : v); Tell("volume", 1.6, 262, 44, g);
+            volBar.Set(m ? 0 : v); volMute = m; Tell("volume", 1.6, 262, 44, g);
         }
-        Meter volBar; TextBlock volText;
+        Meter volBar; TextBlock volText; bool volMute;
 
         void Done(int length)
         {
-            bool work = length >= 20 * 60; Grid g = (Grid)Note("M8,0 V3 M3.2,2 L4.6,4 M12.8,2 L11.4,4 M8,4 A6,6 0 1 1 7.9,4 M8,7 V10 L10,11.5", work ? "Hết giờ tập trung" : "Hết giờ nghỉ", work ? "Bạn đã tập trung " + length / 60 + " phút" : "Quay lại thôi");
+            if (full) { owed = length; return; }
+            owed = 0; bool work = length >= 20 * 60; Grid g = (Grid)Note("M8,0 V3 M3.2,2 L4.6,4 M12.8,2 L11.4,4 M8,4 A6,6 0 1 1 7.9,4 M8,7 V10 L10,11.5", work ? "Hết giờ tập trung" : "Hết giờ nghỉ", work ? "Bạn đã tập trung " + length / 60 + " phút" : "Quay lại thôi");
             Tap b = Ui.At(g, new Tap(Pal.Accent, 15, 1), 238, 13, 90, 30); TextBlock l = Ui.Text(work ? "Nghỉ 5 phút" : "Bắt đầu 25", 12, true, Pal.OnAccent); l.HorizontalAlignment = HorizontalAlignment.Center; b.Children.Add(l);
             b.Click += delegate { Focus0.Set(work ? 5 : 25); Focus0.Toggle(); telling = false; news.Stop(); open = false; Rest(); };
             open = held = false; // đang mở bảng cũng phải báo
@@ -200,8 +228,9 @@ namespace SuperWidgets
         {
             if (Leaving || full) return;
             open = true; telling = false; news.Stop(); bars.Clear(); Tuck(false);
-            Track t = player.Current;
+            Track t = player.Current; pageSong = Key(t); double was = IsMouseOver ? CardPx.Bottom : reach;
             if (t != null && t.Title.Length > 0 && !clock) MusicPage(t); else ClockPage();
+            reach = Y + h.Target * Dpi < was ? was : 0; // trang mới thấp hơn: con trỏ còn ở chỗ nút vừa bấm thì chưa đóng
         }
 
         void MusicPage(Track t)
@@ -266,26 +295,39 @@ namespace SuperWidgets
         // ---------- Theo dõi ----------
 
         // Con trỏ còn trong bảng hoặc ngay phía trên nó, tính cả mép màn hình
-        bool Near() { POINT p; GetCursorPos(out p); Rectangle c = CardPx; return open && p.X >= c.Left && p.X < c.Right && p.Y >= screen.Y && p.Y < c.Bottom; }
+        bool Near() { POINT p; GetCursorPos(out p); Rectangle c = CardPx; return open && p.X >= c.Left && p.X < c.Right && p.Y >= screen.Y && p.Y < Math.Max(c.Bottom, reach); }
 
         // Cất lên trên khi cửa sổ đang dùng che mất chỗ nằm; có tin hoặc chạm mép trên thì trượt xuống
         void Tuck(bool up)
         {
             if (tucked == up) return;
-            tucked = up; slide.Damping = up ? 1 : 0.8; slide.To(up ? -(Math.Max(CardH, h.Target) + Gap + M) * Dpi : 0);
+            tucked = up; slide.Damping = up ? 1 : 0.8; if (!up) See(true);
+            slide.Done = null; slide.To(up ? Away : 0); if (up) { if (slide.Moving) slide.Done = delegate { if (tucked) See(false); }; else See(false); }
         }
+        double Away { get { return -(Math.Max(CardH, h.Target) + Gap + M) * Dpi; } }
+        // Cất xong thì ẩn hẳn, vì phía trên có thể là một màn hình khác
+        void See(bool on) { ((UIElement)Content).Visibility = on ? Visibility.Visible : Visibility.Hidden; }
+
+        // Chỗ nằm có đang bị che không; ghi lại luôn việc có cửa sổ toàn màn hình hay không
+        bool Covered()
+        {
+            IntPtr f = Windows0.GetForegroundWindow(); bool shell = Dock.Shellish(f); Rectangle r = shell ? Rectangle.Empty : Windows0.Bounds(f);
+            // Bấm sang màn hình khác thì cửa sổ dùng gần nhất ở màn hình này vẫn đang che
+            if (!shell && r.IntersectsWith(screen)) top = f; else if (!shell && top != IntPtr.Zero && Windows0.IsWindowVisible(top)) { f = top; r = Windows0.Bounds(f); }
+            bool there = !shell && !Windows0.IsIconic(f); full = there && r.Contains(screen) && !Windows0.Maximized(f);
+            return full || (there && Config.On("islandhide", true) && r.IntersectsWith(Spot));
+        }
+        Rectangle Spot { get { return new Rectangle(screen.X + screen.Width / 2 - (int)(100 * Dpi), screen.Y, (int)(200 * Dpi), (int)(40 * Dpi)); } }
 
         void Watch()
         {
-            IntPtr f = Windows0.GetForegroundWindow(); bool shell = Dock.Shellish(f); Rectangle r = shell ? Rectangle.Empty : Windows0.Bounds(f);
-            full = !shell && r.Contains(screen) && !Windows0.Maximized(f);
-            Rectangle spot = new Rectangle(screen.X + screen.Width / 2 - (int)(100 * Dpi), screen.Y, (int)(200 * Dpi), (int)(40 * Dpi));
+            bool hide = Covered(); Rectangle spot = Spot; if (!full && owed > 0) Done(owed);
             POINT p; GetCursorPos(out p); bool edge = p.Y <= screen.Y + 1 && p.X >= spot.Left && p.X <= spot.Right && Forms.Control.MouseButtons == Forms.MouseButtons.None;
             if (full) { if (open || telling) { open = telling = false; news.Stop(); Rest(); } Tuck(true); }
             else if (open || telling || IsMouseOver) { }
-            else Tuck(Config.On("islandhide", true) && !shell && !Windows0.IsIconic(f) && r.IntersectsWith(spot));
+            else Tuck(hide);
             // Dừng ở mép trên một nhịp mới mở, để không vướng khi bấm thẻ trình duyệt
-            if (!edge || full || open) edgeAt = DateTime.MaxValue; else if (edgeAt == DateTime.MaxValue) edgeAt = DateTime.UtcNow; else if ((DateTime.UtcNow - edgeAt).TotalMilliseconds > 550) { edgeAt = DateTime.MaxValue; Expand(); leave.Stop(); leave.Start(); }
+            if (!edge || full || open || Asking) edgeAt = DateTime.MaxValue; else if (edgeAt == DateTime.MaxValue) edgeAt = DateTime.UtcNow; else if ((DateTime.UtcNow - edgeAt).TotalMilliseconds > 550) { edgeAt = DateTime.MaxValue; Expand(); leave.Stop(); leave.Start(); }
 
             float v; bool m;
             if (Volume.Read(out v, out m)) { bool change = volSeen >= 0 && (Math.Abs(v - volSeen) > 0.004 || m != muteSeen); volSeen = v; muteSeen = m; if (change && !host.PointerInside) ShowVolume(v, m); }

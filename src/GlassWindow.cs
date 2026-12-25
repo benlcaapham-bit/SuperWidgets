@@ -190,9 +190,10 @@ namespace SuperWidgets
         }
 
         // Đổi cả hai chiều, mép trên và tâm ngang đứng yên
+        protected double Centre = double.NaN; // tâm ngang cố định; tính lại từ X đã làm tròn thì sai số cộng dồn
         protected void Reshape(double w, double h)
         {
-            double mid = X + CardW * Dpi / 2, top = TopM;
+            double mid = double.IsNaN(Centre) ? X + CardW * Dpi / 2 : Centre, top = TopM;
             CardW = Math.Min(Width - 20, w); CardH = Math.Min(Height - top - 10, h); offY = top - My; drop.Y = offY;
             Root.Width = CardW / zoom; Root.Height = CardH / zoom; solid.Width = CardW; solid.Height = CardH; solid.RenderTransform = drop;
             X = (int)Math.Round(mid - CardW * Dpi / 2);

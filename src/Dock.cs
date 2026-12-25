@@ -44,7 +44,7 @@ namespace SuperWidgets
         readonly Canvas row = new Canvas(); readonly Grid right = new Grid(); readonly Border line = new Border(), bubble = new Border(); readonly TextBlock bubbleText;
         readonly Tap start; readonly Roll time; readonly TextBlock date; readonly System.Windows.Shapes.Path net, sound; readonly TextBlock power; double rightW;
         readonly Spring width, slide, bubbleShow, bubbleX;
-        readonly DispatcherTimer soon = new DispatcherTimer(), watch = new DispatcherTimer(), rest = new DispatcherTimer();
+        readonly DispatcherTimer soon = new DispatcherTimer(), watch = new DispatcherTimer(), rest = new DispatcherTimer(), look = new DispatcherTimer();
         double mouse = -1; App over; Preview preview; bool shown = true, reserved, live; Rectangle screen;
         IntPtr front;
 
@@ -88,6 +88,7 @@ namespace SuperWidgets
 
             soon.Interval = TimeSpan.FromMilliseconds(70); soon.Tick += delegate { soon.Stop(); Sync(); };
             watch.Interval = TimeSpan.FromMilliseconds(140); watch.Tick += delegate { Watch(); };
+            look.Interval = TimeSpan.FromMilliseconds(30); look.Tick += delegate { Look(); };
             rest.Interval = TimeSpan.FromMilliseconds(320); rest.Tick += delegate { rest.Stop(); OpenPreview(over); };
         }
 
@@ -111,14 +112,14 @@ namespace SuperWidgets
         int Bottom { get { return Taskbar.Floor(screen); } }
         public System.Drawing.Point StartAt { get { return new System.Drawing.Point(X, HomeY - (int)(12 * Dpi)); } }
         int HomeY { get { return Bottom - Gap - (int)Math.Round(H * Dpi); } }
-        bool Auto { get { return Config.On("dockhide", false); } }
+        bool Auto { get { return Config.On("dockhide", true); } }
 
         public void Begin()
         {
             X = screen.X + (int)((screen.Width - CardW * Dpi) / 2); Y = HomeY;
             Show(); MoveCard(X, Y);
             LoadPins(); Sync(); live = true;
-            Place(); Tick(); Appear(); watch.Start();
+            used = DateTime.UtcNow.AddSeconds(1.5); Place(); Tick(); Appear(); watch.Start();
         }
 
         // Giữ chỗ ở mép dưới để cửa sổ phóng to không đè lên dock
@@ -141,13 +142,14 @@ namespace SuperWidgets
             if (shown) MoveCard(X, HomeY);
             SetBackdrop(host.WallAt(CardPx));
             if (!Auto) Slide(true);
+            look.IsEnabled = Auto;
         }
 
         void Slide(bool show)
         {
             if (show == shown) return;
             shown = show;
-            if (show && Auto)
+            if (show && Auto && slide.Value > H * 0.9 * Dpi) // còn thấy dock thì ảnh chụp sẽ dính chính nó
             {
                 // Dock sắp trượt lên trên một cửa sổ: lấy đúng hình đang ở dưới nó làm nền kính
                 Rectangle r = Rectangle.Intersect(Rectangle.Inflate(new Rectangle(X, HomeY, CardPx.Width, CardPx.Height), 200, 80), screen);
@@ -171,9 +173,26 @@ namespace SuperWidgets
             Rectangle me = new Rectangle(X - 10, HomeY - 10, CardPx.Width + 20, screen.Bottom - HomeY + 10);
             bool busy = IsMouseOver || (preview != null && !preview.Leaving) || (shown && me.Contains(p.X, p.Y));
             if (Taskbar.Peeking) Slide(false);
-            else if (full && !(Auto && (edge || busy))) Slide(false); // đang xem phim, chơi game toàn màn hình
-            else if (!Auto) Slide(true);
-            else Slide(busy || edge || shell || !w.IntersectsWith(me));
+            else if (!Auto) Slide(!full); // đang xem phim, chơi game toàn màn hình thì cất đi
+            else
+            {
+                // Tự ẩn: chỉ hiện khi đang dùng, rời ra một nhịp mới trượt xuống
+                filled = full;
+                if ((shown && (busy || edge)) || host.StartOpen || (shown && GlassPopup.Any)) used = DateTime.UtcNow;
+                if (host.StartOpen) Slide(true); else if ((DateTime.UtcNow - used).TotalMilliseconds > 450) Slide(false);
+            }
+        }
+
+        DateTime used, edgeAt = DateTime.MaxValue; bool filled;
+        // Đẩy chuột xuống mép dưới là gọi dock lên ngay; đang toàn màn hình thì phải giữ một nhịp để không bật nhầm
+        void Look()
+        {
+            if (shown || Taskbar.Peeking) { edgeAt = DateTime.MaxValue; return; }
+            GlassWindow.POINT p; GetCursorPos(out p);
+            if (p.Y < screen.Bottom - 2 || p.Y >= screen.Bottom || p.X < screen.Left || p.X >= screen.Right || (filled && Forms.Control.MouseButtons != Forms.MouseButtons.None)) { edgeAt = DateTime.MaxValue; return; }
+            if (edgeAt == DateTime.MaxValue) edgeAt = DateTime.UtcNow;
+            if (filled && (DateTime.UtcNow - edgeAt).TotalMilliseconds < 400) return;
+            edgeAt = DateTime.MaxValue; used = DateTime.UtcNow; Slide(true);
         }
 
         // ---------- App và cửa sổ ----------
@@ -404,7 +423,7 @@ namespace SuperWidgets
             sound.Data = Geometry.Parse(box + (k == 0 ? "M11,5.5 L16,10.5 M16,5.5 L11,10.5" : k == 1 ? "M10.5,5 A4.2,4.2 0 0 1 10.5,11" : "M10.5,5 A4.2,4.2 0 0 1 10.5,11 M13,2.5 A7.4,7.4 0 0 1 13,13.5"));
         }
 
-        public void End() { watch.Stop(); soon.Stop(); rest.Stop(); icons.Stop(); if (preview != null) preview.Dismiss(); Reserve(false); Leave(null); }
+        public void End() { watch.Stop(); look.Stop(); soon.Stop(); rest.Stop(); icons.Stop(); if (preview != null) preview.Dismiss(); Reserve(false); Leave(null); }
     }
 
     // Ảnh xem trước các cửa sổ của một app, hiện phía trên icon.

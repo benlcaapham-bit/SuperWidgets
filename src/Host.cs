@@ -63,6 +63,7 @@ namespace SuperWidgets
         public bool PointerInside { get { if (dock != null && dock.IsMouseOver) return true; foreach (Widget w in Widgets) if (w.IsMouseOver) return true; return false; } }
 
         StartMenu start;
+        public bool StartOpen { get { return start != null && !start.Leaving; } }
         public void UseStart() { if (Config.On("start", true)) WinKey.On(ear.Handle); else WinKey.Off(ear.Handle); }
         // Trả false nếu người dùng muốn dùng Start gốc
         public bool ToggleStart()
@@ -303,7 +304,7 @@ namespace SuperWidgets
         void Rang(int length)
         {
             System.Media.SystemSounds.Exclamation.Play();
-            if (island == null) Notify("Hết giờ", length >= 20 * 60 ? "Bạn đã tập trung " + length / 60 + " phút. Nghỉ một chút nhé." : "Hết giờ nghỉ, quay lại thôi.");
+            if (island == null || island.Full) Notify("Hết giờ", length >= 20 * 60 ? "Bạn đã tập trung " + length / 60 + " phút. Nghỉ một chút nhé." : "Hết giờ nghỉ, quay lại thôi.");
         }
         public void Notify(string title, string text) { tray.ShowBalloonTip(5000, title, text, Forms.ToolTipIcon.Info); }
 

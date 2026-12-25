@@ -39,7 +39,8 @@ namespace SuperWidgets
             try
             {
                 if (meter == null) { IDevice d; object o; Guid id = typeof(IMeter).GUID; if (((IEnumerator)new Enumerator()).GetDefaultAudioEndpoint(0, 1, out d) != 0 || d.Activate(ref id, 23, IntPtr.Zero, out o) != 0) return 0; meter = (IMeter)o; }
-                return meter.GetPeakValue(out f) == 0 ? f : 0;
+                if (meter.GetPeakValue(out f) == 0) return f;
+                kept = null; return 0;
             }
             catch (COMException) { meter = null; return 0; }
         }
@@ -58,16 +59,21 @@ namespace SuperWidgets
         public static bool Read(out float level, out bool mute)
         {
             level = 0; mute = false;
-            IEndpoint e = Open();
-            return e != null && e.GetScalar(out level) == 0 && e.GetMute(out mute) == 0;
+            for (int i = 0; i < 2; i++)
+            {
+                IEndpoint e = Open(); if (e == null) return false;
+                if (e.GetScalar(out level) == 0 && e.GetMute(out mute) == 0) return true;
+                kept = null; // vừa rút loa hay tai nghe: mở thiết bị mặc định mới
+            }
+            return false;
         }
         public static void Set(float v)
         {
-            IEndpoint e = Open();
+            kept = null; IEndpoint e = Open(); // chỉnh thì luôn chỉnh đúng thiết bị mặc định hiện tại
             if (e == null) return;
             e.SetScalar(Math.Max(0, Math.Min(1, v)), IntPtr.Zero);
             if (v > 0) e.SetMute(false, IntPtr.Zero);
         }
-        public static void Mute(bool m) { IEndpoint e = Open(); if (e != null) e.SetMute(m, IntPtr.Zero); }
+        public static void Mute(bool m) { kept = null; IEndpoint e = Open(); if (e != null) e.SetMute(m, IntPtr.Zero); }
     }
 }

@@ -173,7 +173,7 @@ namespace SuperWidgets
     {
         delegate bool EnumProc(IntPtr h, IntPtr l);
         [DllImport("user32")] static extern bool EnumWindows(EnumProc p, IntPtr l);
-        [DllImport("user32")] static extern bool IsWindowVisible(IntPtr h);
+        [DllImport("user32")] public static extern bool IsWindowVisible(IntPtr h);
         [DllImport("user32")] public static extern bool IsWindow(IntPtr h);
         [DllImport("user32")] public static extern bool IsIconic(IntPtr h);
         [DllImport("user32")] static extern bool IsHungAppWindow(IntPtr h);

@@ -19,6 +19,7 @@ namespace SuperWidgets
         public bool Outside { get; private set; } // đóng vì bấm ra ngoài
         protected bool Sticky;     // hộp thoại: không tự đóng khi bấm ra ngoài
         public static DateTime LostAt; static GlassPopup open;
+        public static bool Any { get { return open != null && !open.Leaving; } }
         public static void CloseOpen() { if (open != null && !open.Sticky) open.Dismiss(); }
         public GlassPopup(double w, double h, double radius, double zoom = 1) : base(w, h, radius, zoom)
         {
@@ -100,7 +101,7 @@ namespace SuperWidgets
             Row("Tự cất khi bị che", Config.On("islandhide", true), ref y, delegate(bool v) { Config.Set("islandhide", v); });
             y += 8; Head("Dock", ref y);
             Row("Thanh dock", h.DockOn, ref y, delegate(bool v) { Config.Set("on.dock", v); h.RebuildDock(); });
-            Row("Tự ẩn dock khi bị che", Config.On("dockhide", false), ref y, delegate(bool v) { Config.Set("dockhide", v); h.PlaceDock(); });
+            Row("Tự ẩn dock khi không dùng", Config.On("dockhide", true), ref y, delegate(bool v) { Config.Set("dockhide", v); h.PlaceDock(); });
             Row("Ẩn taskbar của Windows", Config.On("hidebar", true), ref y, delegate(bool v) { Config.Set("hidebar", v); h.HideTaskbar(); });
             Row("Menu Start kính", Config.On("start", true), ref y, delegate(bool v) { Config.Set("start", v); h.UseStart(); });
             y += 8; Head("Cỡ", ref y);

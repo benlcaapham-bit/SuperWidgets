@@ -1,39 +1,44 @@
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
-using System.Drawing;
-using System.Drawing.Imaging;
 using System.IO;
 using System.Reflection;
 using System.Threading;
-using System.Windows.Forms;
+using System.Windows;
+using System.Windows.Media;
 
 [assembly: AssemblyTitle("SuperWidgets")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("2.0.0.0")]
 
 namespace SuperWidgets
 {
     static class Program
     {
-        // --snap <png> [focus]   chụp thử mọi widget trên hình nền hiện tại, không hiện gì lên màn hình
-        // --test                 kiểm thử
+        // --test                       kiểm thử
+        // --restore                    trả lại taskbar và icon desktop của Windows
+        // --guard <pid>                canh tiến trình chính, tự chạy khi ẩn taskbar
+        // --shader <Glass.hlsl> <Glass.ps>   biên dịch lại shader sau khi sửa
         [STAThread]
         static int Main(string[] args)
         {
-            Application.EnableVisualStyles();
-            Application.SetCompatibleTextRenderingDefault(false);
             if (args.Length > 0 && args[0] == "--test") return Tests.Run();
-            if (args.Length > 1 && args[0] == "--snap") return Snap(args);
+            if (args.Length == 2 && args[0] == "--guard") return Taskbar.Watch(int.Parse(args[1]));
+            if (args.Length > 0 && args[0] == "--restore") return Taskbar.Ask();
+            if (args.Length == 2 && args[0] == "--spawn") return Taskbar.Spawn(args[1]);
+            if (args.Length == 3 && args[0] == "--shader") return Shader.Compile(args[1], args[2]);
             bool first;
             using (Mutex m = new Mutex(true, @"Local\SuperWidgets", out first))
             {
                 if (!first) return 0;
                 Config.Load();
-                Application.ThreadException += delegate(object s, ThreadExceptionEventArgs e) { Log(e.Exception); };
+                Application app = new Application(); app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
                 Host h = new Host();
+                app.DispatcherUnhandledException += delegate(object s, System.Windows.Threading.DispatcherUnhandledExceptionEventArgs e) { Log(e.Exception); e.Handled = true; };
                 AppDomain.CurrentDomain.UnhandledException += delegate(object s, UnhandledExceptionEventArgs e) { h.Restore(); Log(e.ExceptionObject as Exception); };
-                h.Begin();
-                Application.Run();
+                app.SessionEnding += delegate { h.Restore(); };
+                app.Startup += delegate { h.Begin(); };
+                EventWaitHandle back = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\SuperWidgets.Restore");
+                ThreadPool.RegisterWaitForSingleObject(back, delegate { app.Dispatcher.BeginInvoke((Action)delegate { Config.Set("hidebar", false); h.HideTaskbar(); }); }, null, -1, false);
+                app.Run();
                 GC.KeepAlive(m);
             }
             return 0;
@@ -45,30 +50,25 @@ namespace SuperWidgets
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
+    }
 
-        static int Snap(string[] a)
+    static class Shader
+    {
+        [System.Runtime.InteropServices.DllImport("d3dcompiler_47", CharSet = System.Runtime.InteropServices.CharSet.Ansi)]
+        static extern int D3DCompile(byte[] src, IntPtr n, string name, IntPtr def, IntPtr inc, string entry, string target, int f1, int f2, out IntPtr code, out IntPtr err);
+        [System.Runtime.InteropServices.UnmanagedFunctionPointer(System.Runtime.InteropServices.CallingConvention.StdCall)] delegate IntPtr Get(IntPtr self);
+        static byte[] Blob(IntPtr b)
         {
-            Config.ReadOnly = true;
-            Host h = new Host();
-            List<Widget> all = new List<Widget>();
-            foreach (string id in new[] { "clock", "music", "system", "big", "files" }) { Widget w = h.Add(id); IntPtr force = w.Handle; all.Add(w); }
-            if (a.Length > 2) ((ClockCard)all[0]).ShowFocus(17 * 60 + 23);
-            Stopwatch sw = Stopwatch.StartNew(); int tick = 0;
-            Rectangle scr = Screen.PrimaryScreen.Bounds;
-            foreach (Widget w in all) w.Compose().Dispose();
-            while (sw.ElapsedMilliseconds < 6000)
-            {
-                Application.DoEvents(); Thread.Sleep(20);
-                if (sw.ElapsedMilliseconds / 250 > tick) { tick++; ((SystemCard)all[2]).Sample(); }
-                if (((FilesCard)all[4]).Waiting == 0 && ((MusicCard)all[1]).Ready && sw.ElapsedMilliseconds > 4000) break;
-            }
-            using (Bitmap b = new Bitmap(Wallpaper.For(scr)))
-            {
-                using (Graphics g = Graphics.FromImage(b))
-                    foreach (Widget w in all) { Stopwatch t = Stopwatch.StartNew(); using (Bitmap c = w.Compose()) g.DrawImageUnscaled(c, w.Left - scr.X, w.Top - scr.Y); Console.WriteLine(w.Id + " " + t.ElapsedMilliseconds + " ms"); }
-                b.Save(a[1], ImageFormat.Png);
-            }
-            return 0;
+            IntPtr v = System.Runtime.InteropServices.Marshal.ReadIntPtr(b); Get p = Fn(v, 3), n = Fn(v, 4); byte[] r = new byte[n(b).ToInt32()];
+            System.Runtime.InteropServices.Marshal.Copy(p(b), r, 0, r.Length); return r;
+        }
+        static Get Fn(IntPtr v, int i) { return (Get)System.Runtime.InteropServices.Marshal.GetDelegateForFunctionPointer(System.Runtime.InteropServices.Marshal.ReadIntPtr(v, i * IntPtr.Size), typeof(Get)); }
+        public static int Compile(string from, string to)
+        {
+            byte[] s = File.ReadAllBytes(from); IntPtr c, e;
+            int hr = D3DCompile(s, new IntPtr(s.Length), "Glass", IntPtr.Zero, IntPtr.Zero, "main", "ps_3_0", 1 << 15, 0, out c, out e);
+            if (hr != 0) { File.WriteAllBytes(to + ".log", e == IntPtr.Zero ? new byte[0] : Blob(e)); return 1; }
+            File.WriteAllBytes(to, Blob(c)); return 0;
         }
     }
 
@@ -113,9 +113,51 @@ namespace SuperWidgets
             bool kept = false; try { FilesCard.MoveTo(w + @"\b.txt", w + @"\c.txt", false); } catch (IOException) { kept = true; }
             Check(kept && File.ReadAllText(w + @"\b.txt") == "b" && File.ReadAllText(w + @"\c.txt") == "c", "không ghi đè file trùng tên");
             FilesCard.MoveTo(w + @"\b.txt", w + @"\d.txt", false); Check(File.ReadAllText(w + @"\d.txt") == "b", "đổi tên file");
+            Readable(); Springs();
             float v; bool m; Check(Volume.Read(out v, out m), "đọc âm lượng: " + (v * 100).ToString("0"));
             Console.WriteLine(fails == 0 ? "TẤT CẢ ĐẠT" : fails + " LỖI");
             return fails;
+        }
+
+        // Chữ phải đọc được trên mọi hình nền, ở cả kính sáng và kính tối, kể cả trên nút
+        static void Readable()
+        {
+            System.Drawing.Color[][] walls = {
+                new[] { System.Drawing.Color.White, System.Drawing.Color.White }, new[] { System.Drawing.Color.Black, System.Drawing.Color.Black }, new[] { System.Drawing.Color.Black, System.Drawing.Color.White },
+                new[] { System.Drawing.Color.Blue, System.Drawing.Color.Yellow }, new[] { System.Drawing.Color.Red, System.Drawing.Color.Cyan }, new[] { System.Drawing.Color.Lime, System.Drawing.Color.Magenta }, new[] { System.Drawing.Color.Gray, System.Drawing.Color.DarkOrange } };
+            foreach (bool dark in new[] { false, true })
+            {
+                double worst = 99; long ms = 0;
+                foreach (System.Drawing.Color[] c in walls)
+                    using (System.Drawing.Bitmap b = new System.Drawing.Bitmap(900, 700, System.Drawing.Imaging.PixelFormat.Format32bppRgb))
+                    {
+                        using (System.Drawing.Graphics g = System.Drawing.Graphics.FromImage(b)) using (System.Drawing.SolidBrush br = new System.Drawing.SolidBrush(c[1])) { g.Clear(c[0]); g.FillRectangle(br, 300, 200, 300, 260); }
+                        Stopwatch sw = Stopwatch.StartNew();
+                        System.Drawing.Rectangle all = new System.Drawing.Rectangle(0, 0, 900, 700), card = new System.Drawing.Rectangle(170, 120, 560, 446);
+                        Backdrop k = new Backdrop(b, all); ms = sw.ElapsedMilliseconds;
+                        double a = Tone.Alpha(k.Histogram(card), dark); Color tint = dark ? Tone.DarkGlass : Tone.LightGlass, fill = Palette.FillOf(dark);
+                        for (int y = card.Top + 30; y < card.Bottom - 30; y += 7) for (int x = card.Left + 30; x < card.Right - 30; x += 7)
+                        {
+                            int s = k.SoftAt(x, y), l = Tone.Luma(s); double q = 1.45;
+                            Color v = Color.FromRgb(Sat((s >> 16) & 255, l, q), Sat((s >> 8) & 255, l, q), Sat(s & 255, l, q));
+                            Color p = Tone.Mix(v, tint, a), on = Tone.Mix(p, Color.FromRgb(fill.R, fill.G, fill.B), fill.A / 255.0);
+                            foreach (Color ink in Palette.Inks(dark)) worst = Math.Min(worst, Math.Min(Tone.Contrast(ink, p), Tone.Contrast(ink, on)));
+                        }
+                    }
+                Check(worst >= 4.5, "chữ trên kính " + (dark ? "tối" : "sáng") + ": tương phản thấp nhất " + worst.ToString("0.0") + ":1 (dựng nền " + ms + " ms)");
+            }
+        }
+        static byte Sat(int v, int l, double k) { return (byte)Math.Max(0, Math.Min(255, l + (v - l) * k)); }
+
+        static void Springs()
+        {
+            MethodInfo step = typeof(Spring).GetMethod("Step", BindingFlags.NonPublic | BindingFlags.Instance);
+            foreach (int hz in new[] { 30, 60, 144 })
+            {
+                double top = 0; Spring s = new Spring(0, 0.35, 1, delegate(double v) { top = Math.Max(top, v); }); s.Target = 100; int n = 0;
+                while ((bool)step.Invoke(s, new object[] { 1.0 / hz }) && n++ < 5000) { }
+                Check(s.Value == 100 && s.Velocity == 0 && top < 100.5 && n / (double)hz < 1.2, "lò xo " + hz + " khung/giây: dừng đúng đích sau " + (n / (double)hz).ToString("0.00") + " s, không vọt quá");
+            }
         }
     }
 }

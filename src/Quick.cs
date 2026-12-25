@@ -6,7 +6,6 @@ using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Win32;
@@ -105,28 +104,23 @@ namespace SuperWidgets
         }
         public static void Clear() { level = 1; if (shade != null) { shade.Close(); shade = null; } }
 
-        class Shade : Window
+        // Dùng Form chứ không dùng cửa sổ WPF: chỉ kiểu này mới tự loại mình khỏi ảnh chụp màn hình được
+        class Shade : Forms.Form
         {
-            [DllImport("user32")] static extern int GetWindowLongW(IntPtr h, int i);
-            [DllImport("user32")] static extern int SetWindowLongW(IntPtr h, int i, int v);
             [DllImport("user32")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint flags);
             [DllImport("user32")] static extern bool SetWindowDisplayAffinity(IntPtr h, uint a);
-            readonly DispatcherTimer top = new DispatcherTimer(); IntPtr hwnd;
+            readonly Forms.Timer top = new Forms.Timer();
             public Shade()
             {
-                WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Black; Opacity = 0; ShowInTaskbar = false; ShowActivated = false; Topmost = true; ResizeMode = ResizeMode.NoResize; IsHitTestVisible = false; Title = "SuperWidgets shade";
-                WindowStartupLocation = WindowStartupLocation.Manual; Left = Top = 0; Width = Height = 10;
-                top.Interval = TimeSpan.FromMilliseconds(300); top.Tick += delegate { Cover(); }; // cửa sổ mở sau cũng nằm dưới lớp phủ
-                SourceInitialized += delegate
-                {
-                    hwnd = new WindowInteropHelper(this).Handle;
-                    SetWindowLongW(hwnd, -20, GetWindowLongW(hwnd, -20) | 0x20 | 0x80 | 0x08000000); // xuyên chuột, không lên Alt+Tab, không giành bàn phím
-                    SetWindowDisplayAffinity(hwnd, 0x11); // ảnh chụp màn hình không bị tối theo
-                    Cover(); top.Start();
-                };
-                Closed += delegate { top.Stop(); };
+                FormBorderStyle = Forms.FormBorderStyle.None; StartPosition = Forms.FormStartPosition.Manual; Bounds = Forms.Screen.PrimaryScreen.Bounds; BackColor = System.Drawing.Color.Black; Opacity = 0; ShowInTaskbar = false; Text = "SuperWidgets shade";
+                top.Interval = 300; top.Tick += delegate { Cover(); }; // cửa sổ mở sau cũng nằm dưới lớp phủ
             }
-            void Cover() { Rectangle b = Forms.Screen.PrimaryScreen.Bounds; SetWindowPos(hwnd, new IntPtr(-1), b.X, b.Y, b.Width, b.Height, 0x10); }
+            protected override bool ShowWithoutActivation { get { return true; } }
+            protected override Forms.CreateParams CreateParams { get { Forms.CreateParams c = base.CreateParams; c.ExStyle |= 0x80000 | 0x20 | 0x80 | 0x8 | 0x08000000; return c; } } // xuyên chuột, không lên Alt+Tab, không giành bàn phím
+            protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); SetWindowDisplayAffinity(Handle, 0x11); }
+            protected override void OnShown(EventArgs e) { base.OnShown(e); Cover(); top.Start(); }
+            protected override void Dispose(bool all) { if (all) top.Dispose(); base.Dispose(all); }
+            void Cover() { Rectangle b = Forms.Screen.PrimaryScreen.Bounds; SetWindowPos(Handle, new IntPtr(-1), b.X, b.Y, b.Width, b.Height, 0x10); }
         }
     }
 
@@ -205,7 +199,7 @@ namespace SuperWidgets
             Foot(16, "Thông báo", delegate { Dock.Notices(); }); Foot(120, "Icon khay", Taskbar.Hidden ? Taskbar.Peek : (Action)null); Foot(224, "Cài đặt", delegate { Launch.Run("ms-settings:"); });
             tick.Interval = TimeSpan.FromMilliseconds(250); int n = 0; tick.Tick += delegate { Sound(); if (++n % 8 == 0) Radio(); };
             Sound(); Radio();
-            ThreadPool.QueueUserWorkItem(delegate { double b = Bright.Read(); Dispatcher.BeginInvoke((Action)delegate { hardware = b >= 0; if (!hardware) { sunName.Text = "Độ sáng (phủ tối, vì màn hình không cho chỉnh đèn)"; b = Bright.Level; } sun.IsEnabled = true; sun.Set(b); sunText.Text = (b * 100).ToString("0"); }); });
+            ThreadPool.QueueUserWorkItem(delegate { double b = Bright.Read(); Dispatcher.BeginInvoke((Action)delegate { hardware = b >= 0; if (!hardware) { sunName.Text = "Độ sáng (lớp phủ tối)"; b = Bright.Level; } sun.IsEnabled = true; sun.Set(b); sunText.Text = (b * 100).ToString("0"); }); });
             tick.Start(); Closed += delegate { tick.Stop(); };
         }
 

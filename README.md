@@ -25,6 +25,12 @@ Kéo vùng trống để di chuyển; quăng tay thì widget trôi tiếp rồi 
 
 **Taskbar gốc** chỉ được làm trong suốt và chuyển sang chế độ tự ẩn, không sửa gì trong Explorer. Trạng thái cũ được ghi lại trước; khi thoát, tắt máy, hoặc app chết đột ngột thì một tiến trình canh chừng trả lại như cũ. Nếu vẫn chưa thấy taskbar, chạy `SuperWidgets.exe --restore`.
 
+## Khay cài đặt nhanh
+
+Bấm biểu tượng mạng hoặc loa trên dock để mở: bật tắt Wi-Fi, Bluetooth, chế độ tối; chụp một vùng màn hình; chỉnh âm lượng và độ sáng. Mũi tên trên ô Wi-Fi và Bluetooth mở danh sách của Windows. Hàng dưới mở trung tâm thông báo, các icon ở khay gốc và Cài đặt.
+
+Độ sáng chỉnh thẳng đèn nền nếu màn hình hỗ trợ DDC/CI. Màn hình không hỗ trợ thì app phủ một lớp tối trong suốt lên màn hình chính: đèn nền không đổi, ảnh chụp màn hình không bị tối theo, thoát app là hết.
+
 ## Dynamic Island
 
 Viên kính nhỏ ở giữa mép trên màn hình chính. Bình thường là giờ, kèm ảnh bìa và vạch nhảy theo nhạc khi đang phát, vòng đếm khi đang tập trung.
@@ -48,6 +54,7 @@ App nghe bàn phím ở mức hệ thống chỉ để biết phím Windows có 
 - `src/Host.cs`, `src/Panel.cs`: bố cục, khay, bảng cài đặt, menu, hộp thoại.
 - `src/Start.cs`: menu Start, danh sách app, phím Windows.
 - `src/Dock.cs`, `src/Taskbar.cs`: dock, danh sách cửa sổ, ẩn và trả lại taskbar.
+- `src/Quick.cs`: khay cài đặt nhanh, Wi-Fi, Bluetooth, độ sáng.
 - `src/Island.cs`: Dynamic Island và bộ đếm tập trung dùng chung.
 - `src/Clock.cs`, `src/Music.cs`, `src/SystemCard.cs`, `src/Files.cs`: từng widget. `src/Lunar.cs`: âm lịch, theo thuật toán của Hồ Ngọc Đức.
 

@@ -313,7 +313,12 @@ namespace SuperWidgets
         {
             IntPtr f = Windows0.GetForegroundWindow(); bool shell = Dock.Shellish(f); Rectangle r = shell ? Rectangle.Empty : Windows0.Bounds(f);
             // Bấm sang màn hình khác thì cửa sổ dùng gần nhất ở màn hình này vẫn đang che
-            if (!shell && r.IntersectsWith(screen)) top = f; else if (!shell && top != IntPtr.Zero && Windows0.IsWindowVisible(top)) { f = top; r = Windows0.Bounds(f); }
+            if (!shell && !Windows0.Mine(f) && r.IntersectsWith(screen)) top = f;
+            else if (!shell && top != IntPtr.Zero)
+            {
+                if (!Windows0.IsWindowVisible(top)) top = Windows0.TopOn(screen); // cửa sổ cũ vừa đóng
+                f = top; r = top == IntPtr.Zero ? Rectangle.Empty : Windows0.Bounds(f);
+            }
             bool there = !shell && !Windows0.IsIconic(f); full = there && r.Contains(screen) && !Windows0.Maximized(f);
             return full || (there && Config.On("islandhide", true) && r.IntersectsWith(Spot));
         }

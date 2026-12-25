@@ -132,7 +132,14 @@ namespace SuperWidgets
         public static bool Dark { get { using (RegistryKey k = Registry.CurrentUser.OpenSubKey(Key)) return k != null && k.GetValue("AppsUseLightTheme") is int && (int)k.GetValue("AppsUseLightTheme") == 0; } }
         public static void Set(bool dark)
         {
-            using (RegistryKey k = Registry.CurrentUser.CreateSubKey(Key)) { k.SetValue("AppsUseLightTheme", dark ? 0 : 1, RegistryValueKind.DWord); k.SetValue("SystemUsesLightTheme", dark ? 0 : 1, RegistryValueKind.DWord); }
+            using (RegistryKey k = Registry.CurrentUser.CreateSubKey(Key))
+            {
+                // Nhiều máy để app sáng nhưng taskbar tối: nhớ lại để lúc tắt chế độ tối trả đúng như cũ
+                object bar = k.GetValue("SystemUsesLightTheme"); string old = Config.Get("lightbar", "");
+                if (dark) Config.Set("lightbar", bar is int && (int)bar == 0 ? "0" : "1");
+                k.SetValue("AppsUseLightTheme", dark ? 0 : 1, RegistryValueKind.DWord);
+                if (dark || old.Length > 0) k.SetValue("SystemUsesLightTheme", dark || old == "0" ? 0 : 1, RegistryValueKind.DWord);
+            }
             ThreadPool.QueueUserWorkItem(delegate { IntPtr r; SendMessageTimeoutW(new IntPtr(0xFFFF), 0x1A, IntPtr.Zero, "ImmersiveColorSet", 2, 1000, out r); });
         }
     }
@@ -151,6 +158,10 @@ namespace SuperWidgets
             Tap m = Ui.At(this, new Tap(pal.Track, 13, 0), 116, 14, 26, 30); arrow = Ui.Icon("M0,0 L4.5,4.5 L0,9", pal.Text, 1.7); m.Children.Add(arrow); m.Click += more;
         }
         public void Say(string s) { state.Text = s; }
+        public int Turn;      // tăng mỗi lần bấm và mỗi lần xong, để bỏ kết quả đọc đã cũ
+        public bool Busy; bool can;
+        // Không bật tắt được thì chỉ mờ phần chữ, mũi tên vẫn bấm được
+        public bool Can { get { return can; } set { can = value; icon.Opacity = name.Opacity = state.Opacity = can ? 1 : 0.5; } }
         public bool On
         {
             get { return on; }
@@ -168,7 +179,7 @@ namespace SuperWidgets
         const double W = 336, H0 = 320;
         readonly Host host; readonly DispatcherTimer tick = new DispatcherTimer();
         readonly Tile wifi, tooth, dark; readonly Meter vol, sun; readonly TextBlock volText, sunText, sunName; readonly Path speaker;
-        bool hardware; int reading; DateTime wifiAt, toothAt; bool? speakerMute;
+        bool hardware; int reading; bool? speakerMute;
 
         public QuickPanel(Host h) : base(W, H0, 30)
         {
@@ -177,7 +188,7 @@ namespace SuperWidgets
             tooth = Ui.At(Root, new Tile(Pal, "M0,4 L8,12 L4,16 V0 L8,4 L0,12", "Bluetooth", delegate { Go("ms-settings:bluetooth"); }), 172, 16, 148, 58);
             dark = Ui.At(Root, new Tile(Pal, "M14,9.5 A7,7 0 1 1 6.5,1 A5.6,5.6 0 0 0 14,9.5 Z", "Chế độ tối", null), 16, 82, 148, 58);
             Tile snip = Ui.At(Root, new Tile(Pal, "M0,4 V0 H4 M11,0 H15 V4 M15,10 V14 H11 M4,14 H0 V10 M5,7 H10 M7.5,4.5 V9.5", "Chụp màn hình", null), 172, 82, 148, 58); snip.Say("Chọn vùng");
-            wifi.Say("Đang đọc…"); tooth.Say("Đang đọc…"); wifi.IsEnabled = tooth.IsEnabled = false;
+            wifi.Say("Đang đọc…"); tooth.Say("Đang đọc…"); wifi.Can = tooth.Can = false;
             wifi.Click += delegate { Flip(wifi, RadioKind.WiFi); }; tooth.Click += delegate { Flip(tooth, RadioKind.Bluetooth); };
             dark.On = Theme.Dark; dark.Say(dark.On ? "Đang bật" : "Đang tắt");
             dark.Click += delegate { dark.On = !dark.On; dark.Say(dark.On ? "Đang bật" : "Đang tắt"); Theme.Set(dark.On); };
@@ -199,7 +210,7 @@ namespace SuperWidgets
             Foot(16, "Thông báo", delegate { Dock.Notices(); }); Foot(120, "Icon khay", Taskbar.Hidden ? Taskbar.Peek : (Action)null); Foot(224, "Cài đặt", delegate { Launch.Run("ms-settings:"); });
             tick.Interval = TimeSpan.FromMilliseconds(250); int n = 0; tick.Tick += delegate { Sound(); if (++n % 8 == 0) Radio(); };
             Sound(); Radio();
-            ThreadPool.QueueUserWorkItem(delegate { double b = Bright.Read(); Dispatcher.BeginInvoke((Action)delegate { hardware = b >= 0; if (!hardware) { sunName.Text = "Độ sáng (lớp phủ tối)"; b = Bright.Level; } sun.IsEnabled = true; sun.Set(b); sunText.Text = (b * 100).ToString("0"); }); });
+            ThreadPool.QueueUserWorkItem(delegate { double b = Bright.Read(); for (int i = 0; b < 0 && i < 2; i++) { Thread.Sleep(80); b = Bright.Read(); } Dispatcher.BeginInvoke((Action)delegate { hardware = b >= 0; if (hardware) Bright.Clear(); /* lớp phủ còn sót từ lần trước */ else { sunName.Text = "Độ sáng (lớp phủ tối)"; b = Bright.Level; } sun.IsEnabled = true; sun.Set(b); sunText.Text = (b * 100).ToString("0"); }); });
             tick.Start(); Closed += delegate { tick.Stop(); };
         }
 
@@ -221,6 +232,7 @@ namespace SuperWidgets
         void Radio()
         {
             if (Interlocked.Exchange(ref reading, 1) == 1) return;
+            int a = wifi.Turn, b = tooth.Turn;
             ThreadPool.QueueUserWorkItem(delegate
             {
                 bool? w = Radios.Read(RadioKind.WiFi), t = Radios.Read(RadioKind.Bluetooth); bool link = false;
@@ -228,19 +240,20 @@ namespace SuperWidgets
                 reading = 0;
                 Dispatcher.BeginInvoke((Action)delegate
                 {
-                    if (DateTime.UtcNow > wifiAt) Put(wifi, w, link ? "Đã kết nối" : "Chưa kết nối"); if (DateTime.UtcNow > toothAt) Put(tooth, t, "Đang bật");
+                    if (!wifi.Busy && a == wifi.Turn) Put(wifi, w, link ? "Đã kết nối" : "Chưa kết nối"); if (!tooth.Busy && b == tooth.Turn) Put(tooth, t, "Đang bật");
                 });
             });
         }
-        static void Put(Tile t, bool? on, string yes) { t.IsEnabled = on != null; t.Opacity = on == null ? 0.5 : 1; t.On = on == true; t.Say(on == null ? "Không có" : on == true ? yes : "Đang tắt"); }
+        static void Put(Tile t, bool? on, string yes) { t.Can = on != null; t.On = on == true; t.Say(on == null ? "Không có" : on == true ? yes : "Đang tắt"); }
 
         void Flip(Tile t, RadioKind k)
         {
-            bool on = !t.On; t.On = on; t.Say(on ? "Đang bật…" : "Đang tắt…"); t.IsEnabled = false; DateTime until = DateTime.UtcNow.AddSeconds(12); if (t == wifi) wifiAt = until; else toothAt = until;
+            if (!t.Can || t.Busy) return;
+            bool on = !t.On; t.On = on; t.Say(on ? "Đang bật…" : "Đang tắt…"); t.Busy = true; t.Turn++;
             ThreadPool.QueueUserWorkItem(delegate
             {
                 bool ok = Radios.Set(k, on);
-                Dispatcher.BeginInvoke((Action)delegate { if (t == wifi) wifiAt = DateTime.MinValue; else toothAt = DateTime.MinValue; t.IsEnabled = true; if (ok) t.Say(on ? "Đang bật" : "Đang tắt"); else { t.On = !on; t.Say("Không đổi được"); if (t == wifi) wifiAt = DateTime.UtcNow.AddSeconds(3); else toothAt = DateTime.UtcNow.AddSeconds(3); } });
+                Dispatcher.BeginInvoke((Action)delegate { t.Busy = false; t.Turn++; if (ok) t.Say(on ? "Đang bật" : "Đang tắt"); else { t.On = !on; t.Say("Bị từ chối"); } });
             });
         }
     }

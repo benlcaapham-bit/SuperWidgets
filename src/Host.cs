@@ -63,10 +63,16 @@ namespace SuperWidgets
         public bool PointerInside { get { if ((dock != null && dock.IsMouseOver) || (quick != null && !quick.Leaving)) return true; foreach (Widget w in Widgets) if (w.IsMouseOver) return true; return false; } }
 
         QuickPanel quick;
+        public bool QuickOpen { get { return quick != null && !quick.Leaving; } }
         public void ToggleQuick()
         {
             if (quick != null && !quick.Leaving) { quick.Dismiss(); return; }
             if (dock == null || (DateTime.UtcNow - GlassPopup.LostAt).TotalMilliseconds < 400) return;
+            dock.Quiet(OpenQuick);
+        }
+        void OpenQuick()
+        {
+            if (QuickOpen || dock == null) return;
             Rectangle a = Forms.Screen.PrimaryScreen.WorkingArea; Point at = dock.QuickAt; quick = new QuickPanel(this); Rectangle c = quick.CardPx;
             quick.OpenAt(Math.Max(a.Left + 8, Math.Min(a.Right - 8, at.X) - c.Width), at.Y - c.Height);
         }

@@ -60,7 +60,16 @@ namespace SuperWidgets
             if (Config.On("on.island", true)) { island = new Island(this); island.Begin(); }
         }
         // Con trỏ đang ở trên widget hoặc dock của app (người dùng đang tự chỉnh ở đó nên không cần báo thêm)
-        public bool PointerInside { get { if (dock != null && dock.IsMouseOver) return true; foreach (Widget w in Widgets) if (w.IsMouseOver) return true; return false; } }
+        public bool PointerInside { get { if ((dock != null && dock.IsMouseOver) || (quick != null && !quick.Leaving)) return true; foreach (Widget w in Widgets) if (w.IsMouseOver) return true; return false; } }
+
+        QuickPanel quick;
+        public void ToggleQuick()
+        {
+            if (quick != null && !quick.Leaving) { quick.Dismiss(); return; }
+            if (dock == null || (DateTime.UtcNow - GlassPopup.LostAt).TotalMilliseconds < 400) return;
+            Rectangle a = Forms.Screen.PrimaryScreen.WorkingArea; Point at = dock.QuickAt; quick = new QuickPanel(this); Rectangle c = quick.CardPx;
+            quick.OpenAt(Math.Max(a.Left + 8, Math.Min(a.Right - 8, at.X) - c.Width), at.Y - c.Height);
+        }
 
         StartMenu start;
         public bool StartOpen { get { return start != null && !start.Leaving; } }
@@ -340,7 +349,7 @@ namespace SuperWidgets
             Ending = true;
             second.Stop(); settle.Stop(); front.Stop(); UnhookWinEvent(hook);
             if (island != null) island.End(); Player.Stop();
-            Restore();
+            Restore(); Bright.Clear();
             tray.Visible = false; tray.Dispose(); WinKey.Off(ear.Handle);
             if (dock != null) dock.End();
             foreach (Widget w in Widgets) { w.Stop(); w.Leave(null); }

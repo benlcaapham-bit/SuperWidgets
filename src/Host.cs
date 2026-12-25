@@ -106,6 +106,19 @@ namespace SuperWidgets
 
         public void UseFind() { if (Config.On("find", true)) FindFiles.On(); else FindFiles.Off(); }
 
+        // ---------- Alt + Tab ----------
+
+        Switcher tabs; Thumbs tabIcons;
+        public void UseTabs() { if (Config.On("alttab", true)) TabKey.On(ear.Handle); else TabKey.Off(); }
+        void OnTabs(bool hot)
+        {
+            if (tabs != null) tabs.Sync();
+            if (tabs != null && !tabs.Leaving) return;
+            TabRun r = TabKey.Next(hot); if (r == null) return;
+            if (tabIcons == null) tabIcons = new Thumbs((int)Math.Round(44 * GlassWindow.Dpi), delegate { ear.Dispatcher.BeginInvoke((Action)delegate { if (tabs != null && !tabs.Leaving) tabs.Pictures(); }); }, 4);
+            tabs = Switcher.Open(r, tabIcons);
+        }
+
         public double Zoom { get { return Config.Int("scale", 100) / 100.0; } }
         double Px { get { return Zoom * GlassWindow.Dpi; } }
 
@@ -121,7 +134,7 @@ namespace SuperWidgets
             RegisterShellHookWindow(ear.Handle);
             Player.Start(); Focus0.Ended += Rang;
             RebuildDock(); RebuildIsland();
-            UseStart(); AppList.Refresh();
+            UseStart(); UseTabs(); AppList.Refresh();
             UseFind();
             Build();
             if (Config.On("hideicons", false)) ShowIcons(false);
@@ -130,7 +143,7 @@ namespace SuperWidgets
             settle.Interval = TimeSpan.FromMilliseconds(700); settle.Tick += delegate { settle.Stop(); Refresh(); };
             second.Interval = TimeSpan.FromSeconds(1); second.Tick += delegate { OnSecond(); }; second.Start();
             front.Interval = TimeSpan.FromMilliseconds(60); front.Tick += delegate { if (--chase <= 0) front.Stop(); foreach (Widget w in Widgets) w.Sink(); };
-            onFront = delegate { chase = 6; front.Start(); }; // Explorer đổi lớp trong vài trăm ms sau khi bấm Win+D
+            onFront = delegate(IntPtr k, uint ev, IntPtr h, int obj, int child, uint thread, uint time) { chase = 6; front.Start(); Recent.Seen(h); }; // Explorer đổi lớp trong vài trăm ms sau khi bấm Win+D
             hook = SetWinEventHook(3, 3, IntPtr.Zero, onFront, 0, 0, 2);
         }
 
@@ -358,6 +371,8 @@ namespace SuperWidgets
         {
             if (msg == taskbarCreated && !Ending) { tray.Visible = false; tray.Visible = true; rebuild = 20; } // đợi desktop dựng xong, tối đa 20 giây
             else if (msg == 0x312 && w.ToInt32() == WinKey.HotId) { ToggleStart(); done = true; }
+            else if (msg == 0x312 && (w.ToInt32() == TabKey.HotId || w.ToInt32() == TabKey.HotId + 1)) { OnTabs(true); done = true; }
+            else if (msg == TabKey.Msg) { OnTabs(false); done = true; }
             else if (msg == shellHook) { int c = w.ToInt32() & 0xFFFF; foreach (Dock d in docks) if (c == 0x8006) d.Flash(l); else d.Poke(); }
             else if (msg == 0x16 && w != IntPtr.Zero) Restore();
             else if (msg == 0x10) { done = true; Quit(); }
@@ -371,7 +386,7 @@ namespace SuperWidgets
             second.Stop(); settle.Stop(); front.Stop(); UnhookWinEvent(hook);
             if (island != null) island.End(); Player.Stop();
             Restore(); Bright.Clear(); FindFiles.Off();
-            tray.Visible = false; tray.Dispose(); WinKey.Off(ear.Handle);
+            tray.Visible = false; tray.Dispose(); WinKey.Off(ear.Handle); TabKey.Off(); if (tabIcons != null) tabIcons.Stop();
             foreach (Dock d in docks) d.End();
             foreach (Widget w in Widgets) { w.Stop(); w.Leave(null); }
             // Để widget tan đi rồi mới thoát

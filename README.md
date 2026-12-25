@@ -63,6 +63,12 @@ Tìm ứng dụng, file và thư mục trên cả máy, chỉ theo tên. Mở b�
 - Chỉ quét ổ cố định, không quét USB và ổ mạng. Chỉ mục lưu ở `%LocalAppData%\SuperWidgets\find`, không gửi đi đâu.
 - Tắt "Tìm file trên máy" trong bảng cài đặt thì phần này dừng hẳn.
 
+## Alt + Tab
+
+Giữ Alt và bấm Tab để mở bảng kính có ảnh thu nhỏ của các cửa sổ, xếp theo lần dùng gần đây. Bấm tiếp Tab (hoặc Shift + Tab, mũi tên) để chọn, thả Alt để chuyển, hoặc bấm chuột vào ảnh. Esc hoặc bấm ra ngoài để huỷ. Bấm Alt + Tab thật nhanh thì chuyển luôn, bảng không hiện. Tắt "Alt + Tab kính" trong bảng cài đặt để dùng lại bảng của Windows.
+
+Cửa sổ đang thu nhỏ chỉ hiện icon. Khi cửa sổ đang dùng chạy quyền quản trị, Windows không cho app nghe phím nên bảng gốc sẽ hiện. App chỉ nhìn các phím trên, không ghi lại phím nào.
+
 ## Cách hoạt động
 
 - `src/Glass.hlsl`: shader kính. Mặt cắt squircle lồi, khúc xạ theo định luật Snell, tán sắc, viền sáng, quầng sáng theo con trỏ. Sửa xong thì chạy `SuperWidgets.exe --shader src\Glass.hlsl src\Glass.ps`.
@@ -70,6 +76,7 @@ Tìm ứng dụng, file và thư mục trên cả máy, chỉ theo tên. Mở b�
 - `src/GlassWindow.cs`, `src/Motion.cs`, `src/Kit.cs`: cửa sổ kính, lò xo, các điều khiển.
 - `src/Host.cs`, `src/Panel.cs`: bố cục, khay, bảng cài đặt, menu, hộp thoại.
 - `src/Start.cs`: menu Start, danh sách app, phím Windows.
+- `src/Switcher.cs`, `src/Tabs.cs`: bảng Alt + Tab, nghe phím, thứ tự cửa sổ. `src/TabsTest.cs`: kiểm thử.
 - `src/Dock.cs`, `src/Taskbar.cs`: dock, danh sách cửa sổ, ẩn và trả lại taskbar.
 - `src/Quick.cs`: khay cài đặt nhanh, Wi-Fi, Bluetooth, độ sáng.
 - `src/Island.cs`: Dynamic Island và bộ đếm tập trung dùng chung.

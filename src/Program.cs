@@ -113,7 +113,7 @@ namespace SuperWidgets
             bool kept = false; try { FilesCard.MoveTo(w + @"\b.txt", w + @"\c.txt", false); } catch (IOException) { kept = true; }
             Check(kept && File.ReadAllText(w + @"\b.txt") == "b" && File.ReadAllText(w + @"\c.txt") == "c", "không ghi đè file trùng tên");
             FilesCard.MoveTo(w + @"\b.txt", w + @"\d.txt", false); Check(File.ReadAllText(w + @"\d.txt") == "b", "đổi tên file");
-            Readable(); Springs();
+            Readable(); Springs(); TabTests.Run(Check);
             float v; bool m; Check(Volume.Read(out v, out m), "đọc âm lượng: " + (v * 100).ToString("0"));
             Console.WriteLine(fails == 0 ? "TẤT CẢ ĐẠT" : fails + " LỖI");
             return fails;

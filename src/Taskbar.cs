@@ -266,6 +266,9 @@ namespace SuperWidgets
         public static void Minimize(IntPtr h) { ShowWindowAsync(h, 6); }
         public static void Close(IntPtr h) { PostMessageW(h, 0x112, new IntPtr(0xF060), IntPtr.Zero); }
 
+        public static bool Mine(IntPtr h) { uint p; GetWindowThreadProcessId(h, out p); return p == me; }
+        // Cửa sổ trên cùng đang nằm ở màn hình này
+        public static IntPtr TopOn(System.Drawing.Rectangle screen) { foreach (Win w in List()) if (!IsIconic(w.H) && !Mine(w.H) && Bounds(w.H).IntersectsWith(screen)) return w.H; return IntPtr.Zero; }
         public static System.Drawing.Rectangle Bounds(IntPtr h)
         {
             RECT r; if (DwmGetWindowAttribute(h, 9, out r, 16) != 0) GetWindowRect(h, out r);

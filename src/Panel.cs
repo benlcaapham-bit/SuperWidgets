@@ -16,13 +16,14 @@ namespace SuperWidgets
     class GlassPopup : GlassWindow
     {
         [DllImport("user32")] static extern bool SetForegroundWindow(IntPtr h);
+        public bool Outside { get; private set; } // đóng vì bấm ra ngoài
         protected bool Sticky;     // hộp thoại: không tự đóng khi bấm ra ngoài
         public static DateTime LostAt; static GlassPopup open;
         public static void CloseOpen() { if (open != null && !open.Sticky) open.Dismiss(); }
         public GlassPopup(double w, double h, double radius) : base(w, h, radius, 1)
         {
             Topmost = true; ShowActivated = true; Title = "SuperWidgets";
-            Deactivated += delegate { if (!Sticky && !Leaving) { LostAt = DateTime.UtcNow; Dismiss(); } };
+            Deactivated += delegate { if (!Sticky && !Leaving) { LostAt = DateTime.UtcNow; Outside = true; Dismiss(); } };
             PreviewKeyDown += delegate(object s, KeyEventArgs e) { if (Leaving) e.Handled = true; };
             Closed += delegate { if (open == this) open = null; };
             PreviewKeyDown += delegate(object s, KeyEventArgs e) { if (e.Key == Key.Escape) { e.Handled = true; Dismiss(); } };
@@ -30,6 +31,7 @@ namespace SuperWidgets
         protected override int ExStyle { get { return 0x80; } }
         public void Dismiss() { if (!Leaving) Leave(null); }
 
+        public void OpenAt(int x, int y) { Open(x, y); }
         // Mở từ con trỏ, lật hướng nếu sát mép
         public void Popup(Point at)
         {
@@ -85,7 +87,7 @@ namespace SuperWidgets
     class SettingsPanel : GlassPopup
     {
         const double W = 340;
-        public SettingsPanel(Host h) : base(W, 692, 30)
+        public SettingsPanel(Host h) : base(W, 727, 30)
         {
             TextBlock title = Ui.At(Root, Ui.Text("SuperWidgets", 19, true, Pal.Text), 22, 16, 200, 30);
             double y = 56;
@@ -95,6 +97,7 @@ namespace SuperWidgets
             Row("Thanh dock", h.DockOn, ref y, delegate(bool v) { Config.Set("on.dock", v); h.RebuildDock(); });
             Row("Tự ẩn dock khi bị che", Config.On("dockhide", false), ref y, delegate(bool v) { Config.Set("dockhide", v); h.PlaceDock(); });
             Row("Ẩn taskbar của Windows", Config.On("hidebar", true), ref y, delegate(bool v) { Config.Set("hidebar", v); h.HideTaskbar(); });
+            Row("Menu Start kính", Config.On("start", true), ref y, delegate(bool v) { Config.Set("start", v); h.UseStart(); });
             y += 8; Head("Cỡ", ref y);
             int[] sizes = { 85, 100, 115, 130 }; int now = Math.Max(0, Array.IndexOf(sizes, Config.Int("scale", 100)));
             Segments sz = Ui.At(Root, new Segments(Pal, new[] { "Nhỏ", "Vừa", "Lớn", "Rất lớn" }, now, W - 40, 32, 12.5), 20, y, W - 40, 32);

@@ -31,7 +31,7 @@ namespace SuperWidgets
 
         class App
         {
-            public string Aumid = "", Exe = "", Launch = "", Name = ""; public bool Pinned;
+            public IntPtr Lone; public string Aumid = "", Exe = "", Launch = "", Name = ""; public bool Pinned;
             public List<Win> Wins = new List<Win>();
             public Grid Box; public Image Pic; public Border Dot; public ScaleTransform Zoom; public TranslateTransform At;
             public Spring X, Size, DotW, Jump, Show; public double Home; public bool Down, Gone;
@@ -57,13 +57,13 @@ namespace SuperWidgets
 
             start = Ui.At(Root, new Tap(Pal.Fill, 15, 0), Side, 6, StartW, 48);
             Grid win = new Grid(); win.IsHitTestVisible = false; win.Children.Add(Ui.Icon("M0,0 H9 V9 H0 Z M11,0 H20 V9 H11 Z M0,11 H9 V20 H0 Z M11,11 H20 V20 H11 Z", Pal.Accent, 0)); start.Children.Add(win);
-            start.Click += delegate { Key(0x5B); };
+            start.Click += delegate { if (!host.ToggleStart()) Key(0x5B); };
             start.MouseRightButtonUp += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; Key(0x5B, 0x58); }; // Win + X
 
             line.Width = 1; line.Background = Pal.Track; line.IsHitTestVisible = false; Ui.At(Root, line, 0, 14, 1, 32);
             right.HorizontalAlignment = HorizontalAlignment.Right; right.VerticalAlignment = VerticalAlignment.Top; right.Height = H; right.Margin = new Thickness(0, 0, Side, 0); Root.Children.Add(right);
             Tap tray = Ui.At(right, new Tap(Pal.Fill, 14, 0), 0, 13, 28, 34); tray.Children.Add(Ui.Icon("M0,5 L5,0 L10,5", Pal.Text, 1.9)); tray.Click += Taskbar.Peek; Hint(tray, "Khay hệ thống");
-            Tap wifi = Ui.At(right, new Tap(Pal.Fill, 14, 0), 28, 13, 32, 34); net = Ui.Icon("M0,0", Pal.Text, 1.8); wifi.Children.Add(net); wifi.Click += delegate { Run("ms-availablenetworks:"); }; Hint(wifi, "Mạng");
+            Tap wifi = Ui.At(right, new Tap(Pal.Fill, 14, 0), 28, 13, 32, 34); net = Ui.Icon("M0,0", Pal.Text, 1.8); wifi.Children.Add(net); wifi.Click += delegate { SuperWidgets.Launch.Run("ms-availablenetworks:"); }; Hint(wifi, "Mạng");
             Tap vol = Ui.At(right, new Tap(Pal.Fill, 14, 0), 60, 13, 34, 34); sound = Ui.Icon("M0,0", Pal.Text, 1.6); sound.Width = 17; sound.Height = 15; vol.Children.Add(sound); Hint(vol, "Âm lượng: cuộn chuột để chỉnh");
             vol.Click += delegate { float v; bool m; if (Volume.Read(out v, out m)) Volume.Mute(!m); Speaker(); };
             vol.MouseWheel += delegate(object s, MouseWheelEventArgs e) { e.Handled = true; float v; bool m; if (Volume.Read(out v, out m)) { Volume.Set(v + Math.Sign(e.Delta) * 0.02f); Speaker(); Bubble(vol, "Âm lượng " + (int)Math.Round(Math.Max(0, Math.Min(1, v + Math.Sign(e.Delta) * 0.02)) * 100)); } };
@@ -84,7 +84,7 @@ namespace SuperWidgets
 
             Root.MouseMove += delegate(object s, MouseEventArgs e) { mouse = e.GetPosition(Root).X; Hover(e.GetPosition(Root)); };
             Root.MouseLeave += delegate { mouse = -1; Arrange(0.24); Over(null); bubbleShow.To(0); };
-            Root.MouseRightButtonUp += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; new GlassMenu(new List<KeyValuePair<string, Action>> { Do("Cài đặt SuperWidgets", host.OpenPanel), Do("Trình quản lý tác vụ", delegate { Run("taskmgr.exe"); }), Do("Hiện taskbar Windows một lúc", Taskbar.Hidden ? Taskbar.Peek : (Action)null) }).Popup(Forms.Cursor.Position); };
+            Root.MouseRightButtonUp += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; new GlassMenu(new List<KeyValuePair<string, Action>> { Do("Cài đặt SuperWidgets", host.OpenPanel), Do("Trình quản lý tác vụ", delegate { SuperWidgets.Launch.Run("taskmgr.exe"); }), Do("Hiện taskbar Windows một lúc", Taskbar.Hidden ? Taskbar.Peek : (Action)null) }).Popup(Forms.Cursor.Position); };
 
             soon.Interval = TimeSpan.FromMilliseconds(70); soon.Tick += delegate { soon.Stop(); Sync(); };
             watch.Interval = TimeSpan.FromMilliseconds(140); watch.Tick += delegate { Watch(); };
@@ -108,7 +108,9 @@ namespace SuperWidgets
         // ---------- Vị trí ----------
 
         int Gap { get { return (int)Math.Round(8 * Dpi); } }
-        int HomeY { get { return screen.Bottom - Gap - (int)Math.Round(H * Dpi); } }
+        int Bottom { get { return Taskbar.Floor(screen); } }
+        public System.Drawing.Point StartAt { get { return new System.Drawing.Point(X, HomeY - (int)(12 * Dpi)); } }
+        int HomeY { get { return Bottom - Gap - (int)Math.Round(H * Dpi); } }
         bool Auto { get { return Config.On("dockhide", false); } }
 
         public void Begin()
@@ -124,17 +126,19 @@ namespace SuperWidgets
         {
             Taskbar.ABD d = new Taskbar.ABD(); d.cb = Marshal.SizeOf(typeof(Taskbar.ABD)); d.h = Hwnd; d.msg = 0x8123;
             if (!on) { if (reserved) Taskbar.SHAppBarMessage(1, ref d); reserved = false; return; }
-            if (!reserved) { Taskbar.SHAppBarMessage(0, ref d); reserved = true; }
-            d.edge = 3; d.L = screen.Left; d.R = screen.Right; d.B = screen.Bottom; d.T = screen.Bottom - (int)Math.Round((H + 16) * Dpi);
-            Taskbar.SHAppBarMessage(2, ref d); d.B = screen.Bottom; d.T = screen.Bottom - (int)Math.Round((H + 16) * Dpi); Taskbar.SHAppBarMessage(3, ref d);
+            if (!reserved) { if (Taskbar.SHAppBarMessage(0, ref d) == IntPtr.Zero) return; reserved = true; }
+            d.edge = 3; d.L = screen.Left; d.R = screen.Right; d.B = Bottom; d.T = d.B - (int)Math.Round((H + 16) * Dpi);
+            Taskbar.SHAppBarMessage(2, ref d); d.T = d.B - (int)Math.Round((H + 16) * Dpi); Taskbar.SHAppBarMessage(3, ref d);
         }
 
+        public void Forget() { reserved = false; } // Explorer mới không biết chỗ đã giữ trước đó
         public void Place()
         {
             if (Hwnd == IntPtr.Zero || Leaving) return;
             Rectangle now = Forms.Screen.PrimaryScreen.Bounds;
             if (now != screen) { host.RebuildDock(); return; }
             Reserve(!Auto);
+            if (shown) MoveCard(X, HomeY);
             SetBackdrop(host.WallAt(CardPx));
             if (!Auto) Slide(true);
         }
@@ -163,11 +167,11 @@ namespace SuperWidgets
             Taskbar.Keep(Taskbar.Peeking && p.Y > screen.Bottom - 70 * Dpi);
             IntPtr f = Windows0.GetForegroundWindow(); bool shell = Shellish(f);
             Rectangle w = shell ? Rectangle.Empty : Windows0.Bounds(f);
-            bool full = !shell && w.Contains(screen), edge = p.Y >= screen.Bottom - 2 && p.X >= screen.Left && p.X < screen.Right;
+            bool full = !shell && w.Contains(screen) && !Windows0.Maximized(f), edge = p.Y >= screen.Bottom - 2 && p.X >= screen.Left && p.X < screen.Right;
             Rectangle me = new Rectangle(X - 10, HomeY - 10, CardPx.Width + 20, screen.Bottom - HomeY + 10);
             bool busy = IsMouseOver || (preview != null && !preview.Leaving) || (shown && me.Contains(p.X, p.Y));
             if (Taskbar.Peeking) Slide(false);
-            else if (full) Slide(false); // đang xem phim, chơi game toàn màn hình
+            else if (full && !(Auto && (edge || busy))) Slide(false); // đang xem phim, chơi game toàn màn hình
             else if (!Auto) Slide(true);
             else Slide(busy || edge || shell || !w.IntersectsWith(me));
         }
@@ -187,6 +191,15 @@ namespace SuperWidgets
             }
             foreach (string s in l) { string[] p = s.Split('|'); if (p.Length == 4 && p[2].Length > 0) apps.Add(Make(new App { Aumid = p[0], Exe = p[1], Launch = p[2], Name = p[3], Pinned = true })); }
         }
+        public void Pin(string id, string name)
+        {
+            string aumid, exe; Windows0.ReadLink("shell:AppsFolder\\" + id, out aumid, out exe);
+            Win w = new Win { Aumid = exe.Length > 0 ? "" : id, Exe = exe };
+            App a = apps.Find(delegate(App q) { return !q.Gone && (Same(q, w) || string.Equals(q.Aumid, id, StringComparison.OrdinalIgnoreCase)); });
+            if (a != null) { if (a.Pinned) { Bounce(a, 1); return; } a.Pinned = true; }
+            else { a = Make(new App { Aumid = id, Exe = exe, Launch = "shell:AppsFolder\\" + id, Name = name, Pinned = true }); apps.Add(a); a.Show.Jump(0); a.Show.To(1); }
+            SavePins(); Sync();
+        }
         void SavePins()
         {
             List<string> l = new List<string>(); foreach (App a in apps) if (a.Pinned) l.Add(a.Aumid + "|" + a.Exe + "|" + a.Launch + "|" + a.Name.Replace('|', ' '));
@@ -195,9 +208,12 @@ namespace SuperWidgets
 
         static bool Same(App a, Win w)
         {
+            if (w.Aumid.Length == 0 && w.Exe.Length == 0) return a.Lone == w.H; // app của tài khoản khác: không đọc được gì, nhận theo cửa sổ
             // Mỗi hồ sơ Chrome/Edge/Brave có mã riêng nhưng vẫn là một trình duyệt; app web cài từ trình duyệt thì đứng riêng
             string exe = Path.GetFileName(w.Exe).ToLowerInvariant();
             if ((exe == "chrome.exe" || exe == "msedge.exe" || exe == "brave.exe") && w.Aumid.IndexOf("_crx_", StringComparison.OrdinalIgnoreCase) < 0 && a.Aumid.IndexOf("_crx_", StringComparison.OrdinalIgnoreCase) < 0) return string.Equals(a.Exe, w.Exe, StringComparison.OrdinalIgnoreCase);
+            // Zalo, Discord…: lối tắt trỏ tới bản khởi động, còn cửa sổ thuộc bản cùng tên trong thư mục con theo phiên bản
+            if (a.Exe.Length > 0 && exe.Length > 0 && w.Aumid.IndexOf("_crx_", StringComparison.OrdinalIgnoreCase) < 0 && string.Equals(Path.GetFileName(a.Exe), exe, StringComparison.OrdinalIgnoreCase) && w.Exe.StartsWith(Path.GetDirectoryName(a.Exe) + "\\", StringComparison.OrdinalIgnoreCase)) return true;
             if (a.Aumid.Length > 0 && w.Aumid.Length > 0) return string.Equals(a.Aumid, w.Aumid, StringComparison.OrdinalIgnoreCase);
             return a.Exe.Length > 0 && string.Equals(a.Exe, w.Exe, StringComparison.OrdinalIgnoreCase);
         }
@@ -217,7 +233,7 @@ namespace SuperWidgets
                 App a = apps.Find(delegate(App q) { return !q.Gone && Same(q, w); });
                 if (a == null)
                 {
-                    a = Make(new App { Aumid = w.Aumid, Exe = w.Exe, Name = NameOf(w), Launch = w.Exe.EndsWith("ApplicationFrameHost.exe", StringComparison.OrdinalIgnoreCase) || w.Exe.Length == 0 ? "shell:AppsFolder\\" + w.Aumid : w.Exe });
+                    a = Make(new App { Lone = w.H, Aumid = w.Aumid, Exe = w.Exe, Name = NameOf(w), Launch = w.Exe.EndsWith("ApplicationFrameHost.exe", StringComparison.OrdinalIgnoreCase) || w.Exe.Length == 0 ? "shell:AppsFolder\\" + w.Aumid : w.Exe });
                     apps.Add(a); a.Show.Jump(0); a.Show.To(1);
                 }
                 a.Wins.Add(w);
@@ -261,7 +277,7 @@ namespace SuperWidgets
                 Point p = e.GetPosition(g); if (p.X >= 0 && p.X <= Cell && p.Y > -30 && p.Y <= H) Click(a, Keyboard.Modifiers == ModifierKeys.Shift);
             };
             g.LostMouseCapture += delegate { a.Down = false; a.Size.Changed(a.Size.Value); };
-            g.MouseDown += delegate(object s, MouseButtonEventArgs e) { if (e.ChangedButton == MouseButton.Middle) { e.Handled = true; Launch(a); } };
+            g.MouseDown += delegate(object s, MouseButtonEventArgs e) { if (e.ChangedButton == MouseButton.Middle) { e.Handled = true; Start(a); } };
             g.MouseRightButtonUp += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; ItemMenu(a); };
             return a;
         }
@@ -310,9 +326,9 @@ namespace SuperWidgets
         {
             if (a == over) return;
             over = a; rest.Stop();
-            if (a == null) { if (preview != null) preview.Release(); if (mouse >= 0) bubbleShow.To(0); return; }
+            if (a == null) { if (mouse >= 0) bubbleShow.To(0); return; }
             if (a.Wins.Count > 0) { if (preview != null && !preview.Leaving) OpenPreview(a); else rest.Start(); }
-            else if (preview != null) preview.Release();
+            else if (preview != null) preview.Dismiss();
             Say(a.Name, a.Home + Cell / 2);
         }
         void OpenPreview(App a)
@@ -332,7 +348,7 @@ namespace SuperWidgets
         void Click(App a, bool fresh)
         {
             rest.Stop();
-            if (fresh || a.Wins.Count == 0) { Launch(a); return; }
+            if (fresh || a.Wins.Count == 0) { Start(a); return; }
             if (a.Wins.Count > 1) { OpenPreview(a); return; }
             if (preview != null) preview.Dismiss();
             Win w = a.Wins[0];
@@ -340,23 +356,12 @@ namespace SuperWidgets
             Poke();
         }
 
-        void Launch(App a) { Bounce(a, 2); Run(a.Launch); }
-        static void Run(string what)
-        {
-            Thread t = new Thread(delegate()
-            {
-                try { if (what.StartsWith("shell:", StringComparison.OrdinalIgnoreCase)) using (Process.Start("explorer.exe", what)) { } else using (Process.Start(new ProcessStartInfo(what) { UseShellExecute = true })) { } }
-                catch (System.ComponentModel.Win32Exception ex) { if (ex.NativeErrorCode != 1223) Application.Current.Dispatcher.BeginInvoke((Action)delegate { GlassDialog.Say(ex.Message); }); }
-                catch (FileNotFoundException ex) { Application.Current.Dispatcher.BeginInvoke((Action)delegate { GlassDialog.Say(ex.Message); }); }
-            });
-            t.SetApartmentState(ApartmentState.STA); t.IsBackground = true; t.Start();
-        }
-
+        void Start(App a) { Bounce(a, 2); SuperWidgets.Launch.Run(a.Launch); }
         void ItemMenu(App a)
         {
             if (preview != null) preview.Dismiss(); rest.Stop(); bubbleShow.To(0);
             List<KeyValuePair<string, Action>> l = new List<KeyValuePair<string, Action>>();
-            l.Add(Do(a.Wins.Count > 0 ? "Mở cửa sổ mới" : "Mở", delegate { Launch(a); }));
+            l.Add(Do(a.Wins.Count > 0 ? "Mở cửa sổ mới" : "Mở", delegate { Start(a); }));
             l.Add(Do(a.Pinned ? "Bỏ ghim khỏi dock" : "Ghim vào dock", delegate { a.Pinned = !a.Pinned; SavePins(); Sync(); }));
             int i = apps.IndexOf(a);
             if (a.Pinned) { l.Add(Do("Chuyển sang trái", i > 0 ? delegate { Swap(i, i - 1); } : (Action)null)); l.Add(Do("Chuyển sang phải", i < apps.Count - 1 ? delegate { Swap(i, i + 1); } : (Action)null)); }
@@ -403,14 +408,17 @@ namespace SuperWidgets
         const double TW = 196, TH = 122, Head = 30;
         readonly List<Win> wins; readonly Func<bool> held; readonly DispatcherTimer t = new DispatcherTimer(); DateTime away = DateTime.MaxValue;
         readonly Dictionary<IntPtr, Tap> cards = new Dictionary<IntPtr, Tap>();
-        static int Shown(List<Win> w) { return Math.Min(w.Count, Math.Max(1, (int)((Forms.Screen.PrimaryScreen.Bounds.Width / Dpi - 60) / (TW + 8)))); }
+        const double RowH = TH + Head + 12;
+        static int Fit { get { return Math.Max(1, (int)((Forms.Screen.PrimaryScreen.Bounds.Width / Dpi - 60) / (TW + 8))); } }
+        static int Across(List<Win> w) { return Math.Min(w.Count, Fit); }
+        static int Down(List<Win> w) { return Math.Min((w.Count + Fit - 1) / Fit, Math.Max(1, (int)((Forms.Screen.PrimaryScreen.Bounds.Height / Dpi - 160) / RowH))); }
 
-        public Preview(string name, List<Win> list, Thumbs icons, ImageSource icon, System.Drawing.Point at, Func<bool> held) : base(16 + Shown(list) * (TW + 8), TH + Head + 26, 26, 1)
+        public Preview(string name, List<Win> list, Thumbs icons, ImageSource icon, System.Drawing.Point at, Func<bool> held) : base(16 + Across(list) * (TW + 8), Down(list) * RowH + 14, 26, 1)
         {
             wins = new List<Win>(list); this.held = held; Topmost = true; Title = "SuperWidgets preview";
-            for (int i = 0; i < Shown(wins); i++)
+            for (int i = 0; i < Math.Min(wins.Count, Fit * Down(wins)); i++)
             {
-                Win w = wins[i]; Tap c = Ui.At(Root, new Tap(Pal.Fill, 18, 0), 12 + i * (TW + 8), 9, TW, TH + Head + 8); cards[w.H] = c;
+                Win w = wins[i]; Tap c = Ui.At(Root, new Tap(Pal.Fill, 18, 0), 12 + i % Fit * (TW + 8), 9 + i / Fit * RowH, TW, TH + Head + 8); cards[w.H] = c;
                 TextBlock l = Ui.At(c, Ui.Text(w.Title, 12.5, true, Pal.Text), 12, 3, TW - 46, Head);
                 Border pic = Ui.At(c, new Border(), 6, Head + 2, TW - 12, TH); pic.CornerRadius = new CornerRadius(12); pic.IsHitTestVisible = false; pic.Background = Pal.Fill;
                 Image small = new Image { Source = icon, Width = 44, Height = 44 }; pic.Child = small;
@@ -418,7 +426,9 @@ namespace SuperWidgets
                 c.Click += delegate { Windows0.Activate(w.H); Dismiss(); };
                 ThreadPool.QueueUserWorkItem(delegate
                 {
-                    BitmapSource b = Windows0.Shot(w.H, (int)((TW - 12) * Dpi * 1.5), (int)(TH * Dpi * 1.5)); if (b == null) return;
+                    BitmapSource b = null;
+                    try { b = Windows0.Shot(w.H, (int)((TW - 12) * Dpi * 1.5), (int)(TH * Dpi * 1.5)); } catch (Exception) { } // thiếu bộ nhớ, cửa sổ vừa đóng…: giữ icon
+                    if (b == null) return;
                     Dispatcher.BeginInvoke((Action)delegate { if (Leaving) return; ImageBrush i2 = new ImageBrush(b); i2.Stretch = Stretch.Uniform; pic.Child = null; pic.Background = i2; pic.Opacity = 0; Ui.Fade(pic, 1, 0.18); });
                 });
             }
@@ -437,7 +447,6 @@ namespace SuperWidgets
             POINT p; GetCursorPos(out p); Rectangle c = CardPx; c.Height += (int)(18 * Dpi);
             if (c.Contains(p.X, p.Y) || held()) away = DateTime.MaxValue; else if (away == DateTime.MaxValue) away = DateTime.UtcNow; else if ((DateTime.UtcNow - away).TotalMilliseconds > 260) Dismiss();
         }
-        public void Release() { }
         public void Update()
         {
             int left = 0; foreach (KeyValuePair<IntPtr, Tap> k in cards) if (!Windows0.IsWindow(k.Key)) { k.Value.IsHitTestVisible = false; Ui.Fade(k.Value, 0.25, 0.2); } else left++;

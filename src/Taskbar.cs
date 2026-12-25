@@ -21,7 +21,7 @@ namespace SuperWidgets
         [DllImport("user32")] static extern bool SetForegroundWindow(IntPtr h);
 
         static readonly string file = Path.Combine(Config.Dir, "taskbar.state");
-        static bool hidden, peek; static DateTime peekAt;
+        static bool hidden, peek; static int was; static DateTime peekAt;
         public static bool Hidden { get { return hidden; } }
 
         static List<IntPtr> Bars()
@@ -48,9 +48,11 @@ namespace SuperWidgets
         public static bool Hide()
         {
             if (hidden) return true;
-            if (!File.Exists(file))
+            if (File.Exists(file)) int.TryParse(File.ReadAllText(file), out was);
+            else
             {
-                try { Directory.CreateDirectory(Config.Dir); File.WriteAllText(file, State.ToString()); }
+                was = State;
+                try { Directory.CreateDirectory(Config.Dir); File.WriteAllText(file, was.ToString()); }
                 catch (IOException) { return false; }
                 catch (UnauthorizedAccessException) { return false; }
             }
@@ -58,6 +60,18 @@ namespace SuperWidgets
             State = State | 1; Alpha(0);
             Guard();
             return true;
+        }
+
+        static DateTime asked; static int asking;
+        [DllImport("user32")] static extern bool IsHungAppWindow(IntPtr h);
+        static IntPtr Main { get { return FindWindowExW(IntPtr.Zero, IntPtr.Zero, "Shell_TrayWnd", null); } }
+        [StructLayout(LayoutKind.Sequential)] struct RECT { public int L, T, R, B; }
+        [DllImport("user32")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+        // Mép trên của taskbar gốc nếu nó đang hiện ở cạnh dưới màn hình, không thì trả về mép dưới
+        public static int Floor(System.Drawing.Rectangle screen)
+        {
+            RECT r; if (hidden || Main == IntPtr.Zero || !GetWindowRect(Main, out r)) return screen.Bottom;
+            return r.R - r.L > r.B - r.T && r.T > screen.Top + screen.Height / 2 && r.T < screen.Bottom - 8 ? r.T : screen.Bottom;
         }
 
         // Gọi định kỳ: Explorer khởi động lại sẽ tạo taskbar mới
@@ -69,8 +83,11 @@ namespace SuperWidgets
                 if (cursorNear || (DateTime.UtcNow - peekAt).TotalSeconds < 2.5) { if (cursorNear) peekAt = DateTime.UtcNow.AddSeconds(-1.7); return; }
                 peek = false;
             }
-            if ((State & 1) == 0) State = State | 1;
             Alpha(0);
+            // Hỏi Explorer có thể phải chờ, nên làm thưa và ở luồng nền
+            if ((DateTime.UtcNow - asked).TotalSeconds < 2 || System.Threading.Interlocked.Exchange(ref asking, 1) == 1) return;
+            asked = DateTime.UtcNow;
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate { try { if (hidden && !IsHungAppWindow(Main) && (State & 1) == 0) State = State | 1; } finally { System.Threading.Interlocked.Exchange(ref asking, 0); } });
         }
 
         // Cho xem taskbar gốc một lúc, để dùng các icon ở khay
@@ -84,10 +101,10 @@ namespace SuperWidgets
 
         public static void Show()
         {
+            bool mine = hidden, saved = File.Exists(file);
             hidden = peek = false;
-            if (!File.Exists(file)) return;
-            int was = 0;
-            try { int.TryParse(File.ReadAllText(file), out was); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            if (!mine && !saved) return;
+            if (saved) try { int.TryParse(File.ReadAllText(file), out was); } catch (IOException) { } catch (UnauthorizedAccessException) { }
             foreach (IntPtr h in Bars())
             {
                 int ex = GetWindowLongW(h, -20);
@@ -95,6 +112,7 @@ namespace SuperWidgets
                 SetLayeredWindowAttributes(h, 0, 255, 2); SetWindowLongW(h, -20, ex & ~0x80000);
             }
             State = was;
+            if (Main == IntPtr.Zero || (State & 1) != (was & 1)) return; // Explorer chưa sẵn sàng: giữ file để lần sau trả lại
             try { File.Delete(file); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
 
@@ -105,10 +123,21 @@ namespace SuperWidgets
         {
             try
             {
-                if (guard != null && !guard.HasExited) return;
-                guard = Process.Start(new ProcessStartInfo(System.Reflection.Assembly.GetExecutingAssembly().Location, "--guard " + Process.GetCurrentProcess().Id) { UseShellExecute = false, CreateNoWindow = true });
+                if (guard != null) return; // tiến trình canh sống tới khi app thoát
+                guard = Process.Start(new ProcessStartInfo(System.Reflection.Assembly.GetExecutingAssembly().Location, "--spawn " + Process.GetCurrentProcess().Id) { UseShellExecute = false, CreateNoWindow = true });
             }
             catch (System.ComponentModel.Win32Exception) { }
+        }
+
+        // Tiến trình trung gian: để tiến trình canh không nằm trong cây tiến trình của app
+        public static int Spawn(string pid) { Process.Start(new ProcessStartInfo(System.Reflection.Assembly.GetExecutingAssembly().Location, "--guard " + pid) { UseShellExecute = false, CreateNoWindow = true }); return 0; }
+
+        // --restore khi app đang chạy: nhờ chính app trả lại và thôi ẩn
+        public static int Ask()
+        {
+            System.Threading.EventWaitHandle e;
+            if (System.Threading.EventWaitHandle.TryOpenExisting(@"Local\SuperWidgets.Restore", out e)) { e.Set(); e.Close(); return 0; }
+            RestoreAll(); return 0;
         }
 
         public static int Watch(int pid)
@@ -118,7 +147,7 @@ namespace SuperWidgets
             // Bản khác vừa chạy lên thay thì để bản đó lo
             System.Threading.Mutex m;
             if (System.Threading.Mutex.TryOpenExisting(@"Local\SuperWidgets", out m)) { m.Close(); return 0; }
-            RestoreAll();
+            for (int i = 0; i < 30; i++) { RestoreAll(); if (!File.Exists(file)) break; System.Threading.Thread.Sleep(2000); }
             return 0;
         }
 
@@ -143,6 +172,9 @@ namespace SuperWidgets
         [DllImport("user32")] public static extern bool IsWindow(IntPtr h);
         [DllImport("user32")] public static extern bool IsIconic(IntPtr h);
         [DllImport("user32")] static extern bool IsHungAppWindow(IntPtr h);
+        [DllImport("user32")] static extern bool IsZoomed(IntPtr h);
+        // Cửa sổ phóng to bình thường (còn thanh tiêu đề) không phải là toàn màn hình
+        public static bool Maximized(IntPtr h) { return IsZoomed(h) && (GetWindowLongW(h, -16) & 0xC00000) == 0xC00000; }
         [DllImport("user32")] static extern IntPtr GetWindow(IntPtr h, uint c);
         [DllImport("user32")] static extern int GetWindowLongW(IntPtr h, int i);
         [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr h, StringBuilder s, int n);

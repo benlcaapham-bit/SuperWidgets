@@ -22,7 +22,8 @@ namespace SuperWidgets
         {
             if (args.Length > 0 && args[0] == "--test") return Tests.Run();
             if (args.Length == 2 && args[0] == "--guard") return Taskbar.Watch(int.Parse(args[1]));
-            if (args.Length > 0 && args[0] == "--restore") { Taskbar.RestoreAll(); return 0; }
+            if (args.Length > 0 && args[0] == "--restore") return Taskbar.Ask();
+            if (args.Length == 2 && args[0] == "--spawn") return Taskbar.Spawn(args[1]);
             if (args.Length == 3 && args[0] == "--shader") return Shader.Compile(args[1], args[2]);
             bool first;
             using (Mutex m = new Mutex(true, @"Local\SuperWidgets", out first))
@@ -35,6 +36,8 @@ namespace SuperWidgets
                 AppDomain.CurrentDomain.UnhandledException += delegate(object s, UnhandledExceptionEventArgs e) { h.Restore(); Log(e.ExceptionObject as Exception); };
                 app.SessionEnding += delegate { h.Restore(); };
                 app.Startup += delegate { h.Begin(); };
+                EventWaitHandle back = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\SuperWidgets.Restore");
+                ThreadPool.RegisterWaitForSingleObject(back, delegate { app.Dispatcher.BeginInvoke((Action)delegate { Config.Set("hidebar", false); h.HideTaskbar(); }); }, null, -1, false);
                 app.Run();
                 GC.KeepAlive(m);
             }

@@ -47,7 +47,26 @@ namespace SuperWidgets
         }
         public void PlaceDock() { if (dock != null) dock.Place(); }
         // Chỉ ẩn taskbar gốc khi đã có dock thay thế
-        public void HideTaskbar() { if (DockOn && Config.On("hidebar", true)) Taskbar.Hide(); else Taskbar.Show(); }
+        public void HideTaskbar() { if (DockOn && Config.On("hidebar", true)) Taskbar.Hide(); else Taskbar.Show(); if (dock != null) dock.Place(); }
+        public void PinToDock(string id, string name) { if (dock != null) dock.Pin(id, name); }
+
+        // ---------- Menu Start ----------
+
+        StartMenu start; DateTime startShut;
+        public void UseStart() { if (Config.On("start", true)) WinKey.On(ear.Handle); else WinKey.Off(ear.Handle); }
+        // Trả false nếu người dùng muốn dùng Start gốc
+        public bool ToggleStart()
+        {
+            if (!Config.On("start", true)) return false;
+            if (start != null && !start.Leaving) { start.Dismiss(); return true; }
+            if ((DateTime.UtcNow - startShut).TotalMilliseconds < 250) return true;
+            Rectangle a = Forms.Screen.PrimaryScreen.WorkingArea; double d = GlassWindow.Dpi;
+            Point at = dock != null ? dock.StartAt : new Point(a.X + (int)(16 * d), a.Bottom - (int)(12 * d));
+            start = new StartMenu(this, StartMenu.Tall((at.Y - a.Top) / d - 16)); Rectangle c = start.CardPx;
+            start.Closed += delegate { startShut = DateTime.UtcNow; };
+            start.OpenAt(Math.Max(a.Left + 8, Math.Min(a.Right - 8 - c.Width, at.X)), at.Y - c.Height);
+            return true;
+        }
 
         public double Zoom { get { return Config.Int("scale", 100) / 100.0; } }
         double Px { get { return Zoom * GlassWindow.Dpi; } }
@@ -63,6 +82,7 @@ namespace SuperWidgets
             wall = Wallpaper.Stamp();
             RegisterShellHookWindow(ear.Handle);
             RebuildDock();
+            UseStart(); AppList.Refresh();
             Build();
             if (Config.On("hideicons", false)) ShowIcons(false);
             SystemEvents.DisplaySettingsChanged += delegate { Later(); };
@@ -96,7 +116,7 @@ namespace SuperWidgets
 
         void OnSecond()
         {
-            if (rebuild > 0 && (Desktop.IconList() != IntPtr.Zero || --rebuild == 0)) { rebuild = 0; Build(); if (Config.On("hideicons", false)) ShowIcons(false); }
+            if (rebuild > 0 && (Desktop.IconList() != IntPtr.Zero || --rebuild == 0)) { rebuild = 0; if (dock != null) { dock.Forget(); RebuildDock(); } Build(); if (Config.On("hideicons", false)) ShowIcons(false); }
             if (dock != null) dock.Tick();
             foreach (Widget w in Widgets.ToArray()) {
                 w.Sink();
@@ -289,6 +309,7 @@ namespace SuperWidgets
         IntPtr Hear(IntPtr h, int msg, IntPtr w, IntPtr l, ref bool done)
         {
             if (msg == taskbarCreated && !Ending) { tray.Visible = false; tray.Visible = true; rebuild = 20; } // đợi desktop dựng xong, tối đa 20 giây
+            else if (msg == 0x312 && w.ToInt32() == WinKey.HotId) { ToggleStart(); done = true; }
             else if (msg == shellHook && dock != null) { int c = w.ToInt32() & 0xFFFF; if (c == 0x8006) dock.Flash(l); else dock.Poke(); }
             else if (msg == 0x16 && w != IntPtr.Zero) Restore();
             else if (msg == 0x10) { done = true; Quit(); }
@@ -301,7 +322,7 @@ namespace SuperWidgets
             Ending = true;
             second.Stop(); settle.Stop(); front.Stop(); UnhookWinEvent(hook);
             Restore();
-            tray.Visible = false; tray.Dispose();
+            tray.Visible = false; tray.Dispose(); WinKey.Off(ear.Handle);
             if (dock != null) dock.End();
             foreach (Widget w in Widgets) { w.Stop(); w.Leave(null); }
             // Để widget tan đi rồi mới thoát

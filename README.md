@@ -24,16 +24,23 @@ Kéo vùng trống để di chuyển; quăng tay thì widget trôi tiếp rồi 
 
 **Taskbar gốc** chỉ được làm trong suốt và chuyển sang chế độ tự ẩn, không sửa gì trong Explorer. Trạng thái cũ được ghi lại trước; khi thoát, tắt máy, hoặc app chết đột ngột thì một tiến trình canh chừng trả lại như cũ. Nếu vẫn chưa thấy taskbar, chạy `SuperWidgets.exe --restore`.
 
+## Menu Start
+
+Bấm nút Windows trên dock hoặc phím Windows để mở. Gõ là tìm ngay ứng dụng (không cần dấu, gõ tắt được), trang cài đặt, file (qua SuperFind nếu đang chạy) hoặc trên web. Nhấp phải vào app để ghim vào Start hay dock, chạy quyền quản trị, gỡ cài đặt. Tắt "Menu Start kính" trong bảng cài đặt để dùng lại menu của Windows.
+
+App nghe bàn phím ở mức hệ thống chỉ để biết phím Windows có được bấm một mình hay không, không ghi lại phím nào. Khi cửa sổ đang dùng chạy quyền quản trị, Windows không cho app nghe nên menu gốc sẽ hiện.
+
 ## Cách hoạt động
 
 - `src/Glass.hlsl`: shader kính. Mặt cắt squircle lồi, khúc xạ theo định luật Snell, tán sắc, viền sáng, quầng sáng theo con trỏ. Sửa xong thì chạy `SuperWidgets.exe --shader src\Glass.hlsl src\Glass.ps`.
 - `src/Glass.cs`: ảnh nền, chọn kính sáng hay tối và độ đậm để chữ đạt tương phản tối thiểu 4,5:1.
 - `src/GlassWindow.cs`, `src/Motion.cs`, `src/Kit.cs`: cửa sổ kính, lò xo, các điều khiển.
 - `src/Host.cs`, `src/Panel.cs`: bố cục, khay, bảng cài đặt, menu, hộp thoại.
+- `src/Start.cs`: menu Start, danh sách app, phím Windows.
 - `src/Dock.cs`, `src/Taskbar.cs`: dock, danh sách cửa sổ, ẩn và trả lại taskbar.
 - `src/Clock.cs`, `src/Music.cs`, `src/SystemCard.cs`, `src/Files.cs`: từng widget. `src/Lunar.cs`: âm lịch, theo thuật toán của Hồ Ngọc Đức.
 
-Kính của widget dựng từ file hình nền nên không khớp với hình nền động. Cấu hình lưu ở `%LocalAppData%\SuperWidgets`. App không kết nối mạng.
+Kính của widget dựng từ file hình nền nên không khớp với hình nền động. Cấu hình lưu ở `%LocalAppData%\SuperWidgets`. App không tự kết nối mạng.
 
 ## Kiểm thử
 

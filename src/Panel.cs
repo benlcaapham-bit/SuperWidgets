@@ -89,12 +89,15 @@ namespace SuperWidgets
     class SettingsPanel : GlassPopup
     {
         const double W = 340;
-        public SettingsPanel(Host h) : base(W, 727, 30, Math.Min(1, (Forms.Screen.FromPoint(Forms.Cursor.Position).WorkingArea.Height / Dpi - 24) / 727)) // màn hình thấp thì thu nhỏ cho vừa
+        public SettingsPanel(Host h) : base(W, 827, 30, Math.Min(1, (Forms.Screen.FromPoint(Forms.Cursor.Position).WorkingArea.Height / Dpi - 24) / 827)) // màn hình thấp thì thu nhỏ cho vừa
         {
             TextBlock title = Ui.At(Root, Ui.Text("SuperWidgets", 19, true, Pal.Text), 22, 16, 200, 30);
             double y = 56;
             Head("Widget", ref y);
             for (int i = 0; i < Host.All.GetLength(0); i++) { string id = Host.All[i, 0]; Row(Host.All[i, 1], h.IsOn(id), ref y, delegate(bool v) { h.Toggle(id, v); }); }
+            y += 8; Head("Dynamic Island", ref y);
+            Row("Viên kính ở mép trên", Config.On("on.island", true), ref y, delegate(bool v) { Config.Set("on.island", v); h.RebuildIsland(); });
+            Row("Tự cất khi bị che", Config.On("islandhide", true), ref y, delegate(bool v) { Config.Set("islandhide", v); });
             y += 8; Head("Dock", ref y);
             Row("Thanh dock", h.DockOn, ref y, delegate(bool v) { Config.Set("on.dock", v); h.RebuildDock(); });
             Row("Tự ẩn dock khi bị che", Config.On("dockhide", false), ref y, delegate(bool v) { Config.Set("dockhide", v); h.PlaceDock(); });

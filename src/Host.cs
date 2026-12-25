@@ -52,6 +52,16 @@ namespace SuperWidgets
 
         // ---------- Menu Start ----------
 
+        public readonly Player Player = new Player();
+        Island island;
+        public void RebuildIsland()
+        {
+            if (island != null) { island.End(); island = null; }
+            if (Config.On("on.island", true)) { island = new Island(this); island.Begin(); }
+        }
+        // Con trỏ đang ở trên widget hoặc dock của app (người dùng đang tự chỉnh ở đó nên không cần báo thêm)
+        public bool PointerInside { get { if (dock != null && dock.IsMouseOver) return true; foreach (Widget w in Widgets) if (w.IsMouseOver) return true; return false; } }
+
         StartMenu start;
         public void UseStart() { if (Config.On("start", true)) WinKey.On(ear.Handle); else WinKey.Off(ear.Handle); }
         // Trả false nếu người dùng muốn dùng Start gốc
@@ -79,7 +89,8 @@ namespace SuperWidgets
             tray.MouseUp += delegate { OpenPanel(); };
             wall = Wallpaper.Stamp();
             RegisterShellHookWindow(ear.Handle);
-            RebuildDock();
+            Player.Start(); Focus0.Ended += Rang;
+            RebuildDock(); RebuildIsland();
             UseStart(); AppList.Refresh();
             Build();
             if (Config.On("hideicons", false)) ShowIcons(false);
@@ -107,15 +118,18 @@ namespace SuperWidgets
         {
             string now = Wallpaper.Stamp();
             if (now != wall) { walls.Clear(); Wallpaper.Reset(); wall = now; }
-            if (GlassFx.Usable != usable) { usable = GlassFx.Usable; Build(); RebuildDock(); return; }
+            if (GlassFx.Usable != usable) { usable = GlassFx.Usable; Build(); RebuildDock(); RebuildIsland(); return; }
             if (dock != null) dock.Place();
+            if (island != null) island.Place();
             foreach (Widget w in Widgets) { Point p = Spot(w); if (p.X != w.X || p.Y != w.Y) w.Glide(p); w.SetBackdrop(WallAt(w.CardPx)); }
         }
 
         void OnSecond()
         {
             if (rebuild > 0 && (Desktop.IconList() != IntPtr.Zero || --rebuild == 0)) { rebuild = 0; if (dock != null) { dock.Forget(); RebuildDock(); } Build(); if (Config.On("hideicons", false)) ShowIcons(false); }
+            Focus0.Tick();
             if (dock != null) dock.Tick();
+            if (island != null) island.Tick();
             foreach (Widget w in Widgets.ToArray()) {
                 w.Sink();
                 Spring.Instant = !Desktop.Seen(w.CardPx);
@@ -286,6 +300,11 @@ namespace SuperWidgets
             }
         }
 
+        void Rang(int length)
+        {
+            System.Media.SystemSounds.Exclamation.Play();
+            if (island == null) Notify("Hết giờ", length >= 20 * 60 ? "Bạn đã tập trung " + length / 60 + " phút. Nghỉ một chút nhé." : "Hết giờ nghỉ, quay lại thôi.");
+        }
         public void Notify(string title, string text) { tray.ShowBalloonTip(5000, title, text, Forms.ToolTipIcon.Info); }
 
         // Chỉ ẩn cửa sổ danh sách icon, không đổi cài đặt Windows
@@ -319,6 +338,7 @@ namespace SuperWidgets
             if (Ending) return;
             Ending = true;
             second.Stop(); settle.Stop(); front.Stop(); UnhookWinEvent(hook);
+            if (island != null) island.End(); Player.Stop();
             Restore();
             tray.Visible = false; tray.Dispose(); WinKey.Off(ear.Handle);
             if (dock != null) dock.End();

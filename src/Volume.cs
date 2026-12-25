@@ -23,7 +23,28 @@ namespace SuperWidgets
             [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool m);
         }
 
+        [ComImport, Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IMeter { [PreserveSig] int GetPeakValue(out float f); }
+        [ThreadStatic] static IEndpoint kept; [ThreadStatic] static IMeter meter; [ThreadStatic] static DateTime at;
+        // Mở thiết bị mất công nên giữ lại vài giây; hết hạn thì mở lại để theo kịp khi đổi loa, tai nghe
         static IEndpoint Open()
+        {
+            if (kept != null && (DateTime.UtcNow - at).TotalSeconds < 3) return kept;
+            at = DateTime.UtcNow; meter = null; return kept = Open0();
+        }
+        // Mức âm thanh đang phát, 0..1
+        public static float Peak()
+        {
+            Open(); float f;
+            try
+            {
+                if (meter == null) { IDevice d; object o; Guid id = typeof(IMeter).GUID; if (((IEnumerator)new Enumerator()).GetDefaultAudioEndpoint(0, 1, out d) != 0 || d.Activate(ref id, 23, IntPtr.Zero, out o) != 0) return 0; meter = (IMeter)o; }
+                return meter.GetPeakValue(out f) == 0 ? f : 0;
+            }
+            catch (COMException) { meter = null; return 0; }
+        }
+
+        static IEndpoint Open0()
         {
             try
             {

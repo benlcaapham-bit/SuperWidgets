@@ -1,6 +1,5 @@
 using System;
 using System.Globalization;
-using System.Media;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -71,9 +70,6 @@ namespace SuperWidgets
     {
         // Giữ ngoài đối tượng để phiên tập trung không mất khi widget được dựng lại
         static bool focus;
-        static int length = 25 * 60;
-        static double left = 25 * 60;
-        static DateTime? endsAt;
 
         DateTime month = DateTime.Today, today = DateTime.Today;
         readonly Roll time; readonly TextBlock day, lunar, name; readonly Segments tabs;
@@ -93,7 +89,7 @@ namespace SuperWidgets
             Page(0);
         }
 
-        double Remaining { get { return endsAt == null ? left : Math.Max(0, (endsAt.Value - DateTime.UtcNow).TotalSeconds); } }
+        double Remaining { get { return Focus0.Left; } }
         static string Clock(double s) { int t = (int)Math.Ceiling(s); return (t / 60).ToString("00") + ":" + (t % 60).ToString("00"); }
 
         void Page(double dx)
@@ -120,13 +116,6 @@ namespace SuperWidgets
             Lunar l = Lunar.From(now);
             day.Text = Vi.Day(now) + ", " + now.ToString("dd/MM");
             lunar.Text = l.Day + "/" + l.Month + (l.Leap ? " nhuận " : " ") + l.YearName;
-            if (endsAt != null && Remaining <= 0)
-            {
-                endsAt = null; left = length;
-                SystemSounds.Exclamation.Play();
-                host.Notify("Hết giờ", length >= 20 * 60 ? "Bạn đã tập trung " + length / 60 + " phút. Nghỉ một chút nhé." : "Hết giờ nghỉ, quay lại thôi.");
-                glow.Velocity += 14; glow.To(0);
-            }
             ShowTimer();
         }
 
@@ -186,7 +175,7 @@ namespace SuperWidgets
             Ellipse track = Ui.At(timer, new Ellipse(), 82, 8, 136, 136); track.Stroke = Pal.Track; track.StrokeThickness = 9;
             arc = new Path(); arc.Stroke = Pal.Accent; arc.StrokeThickness = 9; arc.StrokeStartLineCap = arc.StrokeEndLineCap = PenLineCap.Round; arc.IsHitTestVisible = false;
             Ui.At(timer, arc, 82, 8, 136, 136);
-            part = new Spring(Remaining / length, 0.7, 1, Arc); Arc(part.Value);
+            part = new Spring(Remaining / Focus0.Length, 0.7, 1, Arc); Arc(part.Value);
             count = new Roll(33, true, Pal.Text); count.HorizontalAlignment = HorizontalAlignment.Center;
             Border mid = Ui.At(timer, new Border(), 82, 48, 136, 44); mid.Child = count; mid.IsHitTestVisible = false;
             state = Ui.At(timer, Ui.Text("", 11.5, false, Pal.Dim), 82, 92, 136, 16); state.TextAlignment = TextAlignment.Center;
@@ -196,12 +185,12 @@ namespace SuperWidgets
                 int m = opt[i];
                 Tap t = lens[i] = Ui.At(timer, new Tap(Pal.Thumb, 15, 0), 22 + i * 87, 158, 82, 30);
                 TextBlock l = Ui.Text(names[i], 12.5, true, Pal.Text); l.HorizontalAlignment = HorizontalAlignment.Center; t.Children.Add(l);
-                t.Click += delegate { length = m * 60; left = length; endsAt = null; ShowTimer(); };
+                t.Click += delegate { Focus0.Set(m); ShowTimer(); };
             }
             Tap start = Ui.At(timer, new Tap(Pal.Accent, 18, 1), 46, 200, 124, 36); go = Ui.Text("", 13.5, true, Pal.OnAccent); go.HorizontalAlignment = HorizontalAlignment.Center; start.Children.Add(go);
-            start.Click += delegate { if (endsAt != null) { left = Remaining; endsAt = null; } else endsAt = DateTime.UtcNow.AddSeconds(left); ShowTimer(); };
+            start.Click += delegate { Focus0.Toggle(); ShowTimer(); };
             Tap reset = Ui.At(timer, new Tap(Pal.Fill, 18, 0.8), 178, 200, 76, 36); TextBlock r = Ui.Text("Đặt lại", 13, true, Pal.Text); r.HorizontalAlignment = HorizontalAlignment.Center; reset.Children.Add(r);
-            reset.Click += delegate { endsAt = null; left = length; ShowTimer(); };
+            reset.Click += delegate { Focus0.Reset(); ShowTimer(); };
         }
 
         void Arc(double v)
@@ -216,12 +205,12 @@ namespace SuperWidgets
 
         void ShowTimer()
         {
-            tabs.Rename(1, endsAt != null && !focus ? "Còn " + Clock(Remaining) : "Tập trung");
+            tabs.Rename(1, Focus0.Running && !focus ? "Còn " + Clock(Remaining) : "Tập trung");
             if (timer == null || !focus) return;
-            count.Set(Clock(Remaining)); part.To(Remaining / length);
-            state.Text = endsAt != null ? "đang chạy" : left < length ? "tạm dừng" : "sẵn sàng";
-            go.Text = endsAt != null ? "Tạm dừng" : left < length ? "Tiếp tục" : "Bắt đầu";
-            int[] opt = { 25, 5, 15 }; for (int i = 0; i < 3; i++) if (lens[i].Rest != (length == opt[i] * 60 ? 1 : 0)) lens[i].SetRest(length == opt[i] * 60 ? 1 : 0);
+            count.Set(Clock(Remaining)); part.To(Remaining / Focus0.Length);
+            state.Text = Focus0.Running ? "đang chạy" : Focus0.Paused ? "tạm dừng" : "sẵn sàng";
+            go.Text = Focus0.Running ? "Tạm dừng" : Focus0.Paused ? "Tiếp tục" : "Bắt đầu";
+            int[] opt = { 25, 5, 15 }; for (int i = 0; i < 3; i++) if (lens[i].Rest != (Focus0.Length == opt[i] * 60 ? 1 : 0)) lens[i].SetRest(Focus0.Length == opt[i] * 60 ? 1 : 0);
         }
     }
 }

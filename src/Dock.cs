@@ -159,7 +159,7 @@ namespace SuperWidgets
             if (!show) { Over(null); bubbleShow.To(0); }
         }
 
-        static bool Shellish(IntPtr h) { System.Text.StringBuilder s = new System.Text.StringBuilder(64); GetClassNameW(h, s, 64); string c = s.ToString(); return h == IntPtr.Zero || c == "Progman" || c == "WorkerW" || c == "Shell_TrayWnd" || c == "Shell_SecondaryTrayWnd" || c == "MultitaskingViewFrame" || c == "ForegroundStaging"; }
+        public static bool Shellish(IntPtr h) { System.Text.StringBuilder s = new System.Text.StringBuilder(64); GetClassNameW(h, s, 64); string c = s.ToString(); return h == IntPtr.Zero || c == "Progman" || c == "WorkerW" || c == "Shell_TrayWnd" || c == "Shell_SecondaryTrayWnd" || c == "MultitaskingViewFrame" || c == "ForegroundStaging"; }
 
         void Watch()
         {
@@ -390,7 +390,7 @@ namespace SuperWidgets
             Speaker(); Poke();
         }
         // 0 mất mạng, 1 Wi-Fi, 2 dây
-        static int Network()
+        public static int Network()
         {
             try { foreach (NetworkInterface i in NetworkInterface.GetAllNetworkInterfaces()) if (i.OperationalStatus == OperationalStatus.Up && i.NetworkInterfaceType != NetworkInterfaceType.Loopback && i.GetIPProperties().GatewayAddresses.Count > 0) return i.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 ? 1 : 2; }
             catch (NetworkInformationException) { }

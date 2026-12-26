@@ -95,6 +95,13 @@ namespace SuperWidgets
             PreviewMouseDown += delegate { glow.Velocity += 9; glow.To(1); };
         }
 
+        protected override void OnClosed(EventArgs e)
+        {
+            base.OnClosed(e);
+            if (glass) { pane.Effect = null; pane.Fill = null; view.ImageSource = null; fx.Release(); }
+            back = null;
+        }
+
         // Không có khung kính, chỉ có nội dung
         protected void Bare() { pane.Visibility = solid.Visibility = Visibility.Collapsed; }
 

@@ -491,7 +491,7 @@ namespace SuperFind
         // Mở kèm câu tìm được chuyển từ menu Start sang
         public void Reveal(string text)
         {
-            if (text != null) box.Text = text;
+            if (text != null) { SetFilter(Filter.All); box.Text = text; } // tìm từ menu Start là tìm trên cả máy
             Reveal();
             if (text != null) { box.Select(box.TextLength, 0); autoSelected = false; }
         }

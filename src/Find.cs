@@ -39,6 +39,9 @@ namespace SuperWidgets
         }
 
         public static void Open(string q) { Send(string.IsNullOrEmpty(q) ? "show" : "show " + Convert.ToBase64String(Encoding.UTF8.GetBytes(q))); }
+        // Xin quyền đưa ô tìm file lên trước ngay lúc bấm, vì lệnh mở chỉ gửi sau khi cửa sổ kính đã tan hẳn
+        // (gửi sớm thì cửa sổ đó lọt vào ảnh nền của ô tìm)
+        public static void Allow() { if (Ready) AllowSetForegroundWindow(child.Id); }
         public static bool Rescan() { return Send("rescan"); }
         public static void Full() { Send("full"); }
 

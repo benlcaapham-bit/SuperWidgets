@@ -30,6 +30,7 @@ namespace SuperWidgets
             up(Tab); down(Tab); up(Tab); begun[3].Closed = true; down(Tab); check(begun.Count == 5, "Alt+Tab: bảng đã đóng mà vẫn giữ Alt thì Tab mở bảng mới"); up(Tab); up(Alt);
             k.Key(Tab, false, true, true, false, t += 500); check(begun[5].First == -1 && begun[5].Moves == -1, "Alt+Shift+Tab: đi lùi");
 
+            up(Tab); up(Alt); int had = begun.Count; down(Tab); k.Key(Alt, true, true, false, false, t += 10); check(!k.Key(Tab, false, false, false, false, t += 5000), "Alt+Tab: lần thả Tab bị lạc thì lần gõ Tab sau vẫn tới app"); down(Tab); check(begun.Count == had + 2, "Alt+Tab: và vẫn mở được bảng"); up(Tab); up(Alt);
             check(TabPlan.Start(5, true, 1, 1) == 1 && TabPlan.Start(5, true, -1, -1) == 4 && TabPlan.Start(5, false, 1, 1) == 0 && TabPlan.Start(5, false, -1, -1) == 4 && TabPlan.Start(1, true, 1, 1) == 0, "Alt+Tab: cửa sổ được chọn lúc mở");
             bool fit = true, apart = true; string bad = "";
             foreach (double[] s in new[] { new double[] { 1366, 728 }, new double[] { 1920, 1040 }, new double[] { 2560, 1400 }, new double[] { 1080, 1880 }, new double[] { 1024, 560 } })

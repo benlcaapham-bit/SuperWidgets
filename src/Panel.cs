@@ -90,6 +90,7 @@ namespace SuperWidgets
     class SettingsPanel : GlassPopup
     {
         const double W = 340, High = 967;
+        const string Off = "Phần tìm file đang tắt hoặc đang mở lại. Hãy bật \"Tìm file trên máy\" hoặc thử lại sau một phút.";
         public SettingsPanel(Host h) : base(W, High, 30, Math.Min(1, (Forms.Screen.FromPoint(Forms.Cursor.Position).WorkingArea.Height / Dpi - 24) / High)) // màn hình thấp thì thu nhỏ cho vừa
         {
             TextBlock title = Ui.At(Root, Ui.Text("SuperWidgets", 19, true, Pal.Text), 22, 16, 200, 30);
@@ -107,8 +108,8 @@ namespace SuperWidgets
             Row("Alt + Tab kính", Config.On("alttab", true), ref y, delegate(bool v) { Config.Set("alttab", v); h.UseTabs(); });
             y += 8; Head("Tìm file", ref y);
             Row("Tìm file trên máy", Config.On("find", true), ref y, delegate(bool v) { Config.Set("find", v); h.UseFind(); });
-            Tap scan = Ui.At(Root, new Tap(Pal.Fill, 16, 0.8), 20, y + 2, 120, 32); Mid(scan, "Quét lại"); scan.Click += delegate { if (FindFiles.Rescan()) h.Notify("Tìm file", "Đang quét lại các ổ đĩa. Trong lúc đó vẫn tìm được như thường."); };
-            Tap full = Ui.At(Root, new Tap(Pal.Fill, 16, 0.8), 150, y + 2, W - 170, 32); Mid(full, "Quét cả thư mục bị chặn"); full.Click += delegate { Dismiss(); FindFiles.Full(); }; y += 40;
+            Tap scan = Ui.At(Root, new Tap(Pal.Fill, 16, 0.8), 20, y + 2, 120, 32); Mid(scan, "Quét lại"); scan.Click += delegate { h.Notify("Tìm file", FindFiles.Rescan() ? "Đang quét lại các ổ đĩa. Trong lúc đó vẫn tìm được như thường." : Off); };
+            Tap full = Ui.At(Root, new Tap(Pal.Fill, 16, 0.8), 150, y + 2, W - 170, 32); Mid(full, "Quét cả thư mục bị chặn"); full.Click += delegate { if (!FindFiles.Ready) { h.Notify("Tìm file", Off); return; } FindFiles.Allow(); Dismiss(); Leave(delegate { FindFiles.Full(); }); }; y += 40;
             y += 8; Head("Cỡ", ref y);
             int[] sizes = { 85, 100, 115, 130 }; int now = Math.Max(0, Array.IndexOf(sizes, Config.Int("scale", 100)));
             Segments sz = Ui.At(Root, new Segments(Pal, new[] { "Nhỏ", "Vừa", "Lớn", "Rất lớn" }, now, W - 40, 32, 12.5), 20, y, W - 40, 32);

@@ -180,6 +180,9 @@ namespace SuperWidgets
             PixelShader = code;
             foreach (DependencyProperty p in new[] { InputP, SoftP, SizeP, LensP, TintP, MapP, TouchP, LookP, BoxP }) UpdateShaderValue(p);
         }
+        // Bộ đổ bóng dùng chung giữ lại mọi tấm kính từng dùng nó, kéo theo cả cửa sổ và ảnh nền (khoảng 7 MB mỗi bảng).
+        // Cửa sổ đóng thì phải tự gỡ ra
+        public void Release() { PixelShader = null; ClearValue(SoftP); ClearValue(InputP); }
         public Brush Soft { set { SetValue(SoftP, value); } }
         public Point4D Size { set { SetValue(SizeP, value); } }
         public Point4D Lens { set { SetValue(LensP, value); } }

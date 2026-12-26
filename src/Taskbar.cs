@@ -292,6 +292,15 @@ namespace SuperWidgets
         // Ảnh nhỏ của cửa sổ. Gọi ở luồng nền; cửa sổ treo hoặc đang thu nhỏ thì trả null.
         public static System.Windows.Media.Imaging.BitmapSource Shot(IntPtr h, int maxW, int maxH)
         {
+            // DWM trả toạ độ thật, còn GetWindowRect và PrintWindow theo toạ độ của luồng: phải cùng một hệ,
+            // nếu không cửa sổ ở màn hình khác tỉ lệ phóng sẽ bị cắt lệch và dính mảng đen
+            IntPtr old = SetThreadDpiAwarenessContext(new IntPtr(-4));
+            try { return Shoot(h, maxW, maxH); }
+            finally { if (old != IntPtr.Zero) SetThreadDpiAwarenessContext(old); }
+        }
+        [DllImport("user32")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
+        static System.Windows.Media.Imaging.BitmapSource Shoot(IntPtr h, int maxW, int maxH)
+        {
             if (IsIconic(h) || IsHungAppWindow(h)) return null;
             RECT r; if (!GetWindowRect(h, out r) || r.R - r.L < 8 || r.B - r.T < 8) return null;
             System.Drawing.Rectangle vis = Bounds(h); int w = r.R - r.L, t = r.B - r.T;

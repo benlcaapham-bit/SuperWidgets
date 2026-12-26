@@ -124,6 +124,8 @@ namespace SuperWidgets
                 for (int y = 0; y < bh; y++) for (int x = 0; x < bw; x++) if ((got[y * bw + x] & 0xFFFFFF) != (pic.GetPixel(Backdrop.Flip(x - Backdrop.Pad, 300), Backdrop.Flip(y - Backdrop.Pad, 200)).ToArgb() & 0xFFFFFF)) wrong++;
                 Check(wrong == 0 && Backdrop.Flip(-1, 9) == 0 && Backdrop.Flip(9, 9) == 8, "nền kính lặp đối xứng ở mép");
             }
+            WeakReference gone = Released(); GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+            Check(!gone.IsAlive, "kính đã đóng không bị giữ lại trong bộ nhớ");
             Readable(); Springs(); TabTests.Run(Check);
             float v; bool m; Check(Volume.Read(out v, out m), "đọc âm lượng: " + (v * 100).ToString("0"));
             fails += SuperFind.Tests.Run("test-work");
@@ -132,6 +134,9 @@ namespace SuperWidgets
         }
 
         // Chữ phải đọc được trên mọi hình nền, ở cả kính sáng và kính tối, kể cả trên nút
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static WeakReference Released() { GlassFx f = new GlassFx(); f.Release(); return new WeakReference(f); }
+
         static void Readable()
         {
             System.Drawing.Color[][] walls = {

@@ -95,14 +95,18 @@ namespace SuperWidgets
         // ---------- Alt + Tab ----------
 
         Switcher tabs; Thumbs tabIcons;
-        public void UseTabs() { if (Config.On("alttab", true)) TabKey.On(ear.Handle); else TabKey.Off(); }
+        public void UseTabs()
+        {
+            if (!Config.On("alttab", true)) { TabKey.Off(); if (tabs != null) { tabs.End(); tabs = null; } return; }
+            if (tabIcons == null) tabIcons = new Thumbs((int)Math.Round(44 * GlassWindow.Dpi), delegate { ear.Dispatcher.BeginInvoke((Action)delegate { if (tabs != null) tabs.Pictures(); }); }, 4);
+            if (tabs == null) { Switcher t = tabs = new Switcher(tabIcons); ear.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, (Action)t.Warm); }
+            TabKey.On(ear.Handle);
+        }
         void OnTabs(bool hot)
         {
-            if (tabs != null) tabs.Sync();
-            if (tabs != null && !tabs.Leaving) return;
-            TabRun r = TabKey.Next(hot); if (r == null) return;
-            if (tabIcons == null) tabIcons = new Thumbs((int)Math.Round(44 * GlassWindow.Dpi), delegate { ear.Dispatcher.BeginInvoke((Action)delegate { if (tabs != null && !tabs.Leaving) tabs.Pictures(); }); }, 4);
-            tabs = Switcher.Open(r, tabIcons);
+            if (tabs == null) return;
+            tabs.Sync(); if (tabs.Busy) return;
+            TabRun r = TabKey.Next(hot); if (r != null) tabs.Begin(r);
         }
 
         public double Zoom { get { return Config.Int("scale", 100) / 100.0; } }
@@ -371,7 +375,7 @@ namespace SuperWidgets
             second.Stop(); settle.Stop(); front.Stop(); UnhookWinEvent(hook);
             if (island != null) island.End(); Player.Stop();
             Restore(); Bright.Clear();
-            tray.Visible = false; tray.Dispose(); WinKey.Off(ear.Handle); TabKey.Off(); if (tabIcons != null) tabIcons.Stop();
+            tray.Visible = false; tray.Dispose(); WinKey.Off(ear.Handle); TabKey.Off(); if (tabs != null) tabs.End(); if (tabIcons != null) tabIcons.Stop();
             if (dock != null) dock.End();
             foreach (Widget w in Widgets) { w.Stop(); w.Leave(null); }
             // Để widget tan đi rồi mới thoát

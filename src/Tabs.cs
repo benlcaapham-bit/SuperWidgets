@@ -12,6 +12,8 @@ namespace SuperWidgets
         public volatile int Moves, Rows;         // tổng số bước đã đi, tính từ cửa sổ đang dùng
         public volatile bool Done, Cancel;       // đã thả Alt, đã bấm Esc
         public volatile bool Closed;             // giao diện đã xử lý xong
+        readonly System.Diagnostics.Stopwatch age = System.Diagnostics.Stopwatch.StartNew();
+        public int Age { get { return (int)age.ElapsedMilliseconds; } } // từ lúc bấm phím (ms)
         public TabRun(int first) { First = Moves = first; }
     }
 

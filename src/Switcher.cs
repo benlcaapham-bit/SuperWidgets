@@ -1,11 +1,15 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -134,67 +138,175 @@ namespace SuperWidgets
         }
     }
 
-    // Bảng kính thay Alt + Tab: ảnh thu nhỏ của mọi cửa sổ, thả Alt là chuyển.
-    class Switcher : GlassPopup
+    // Bảng kính thay Alt + Tab. Cửa sổ được dựng sẵn một lần rồi dùng lại, vẽ thẳng bằng card đồ hoạ (không phải cửa sổ "layered"
+    // phải chép ngược từng khung về RAM), và ảnh thu nhỏ do Windows (DWM) ghép trực tiếp nên có ngay, không phải chụp từng cửa sổ.
+    class Switcher : GlassWindow
     {
-        class Card { public Win W; public Border Pic; public Image Small, Big; }
+        [StructLayout(LayoutKind.Sequential)] struct RECT { public int L, T, R, B; }
+        [StructLayout(LayoutKind.Sequential)] struct SIZE { public int W, H; }
+        [StructLayout(LayoutKind.Sequential, Pack = 1)] struct PROPS { public int Flags; public RECT Dest, Source; public byte Opacity; public int Visible, ClientOnly; }
+        [StructLayout(LayoutKind.Sequential)] struct BLUR { public int Flags, Enable; public IntPtr Region; public int Max; }
+        [DllImport("dwmapi")] static extern int DwmRegisterThumbnail(IntPtr to, IntPtr from, out IntPtr id);
+        [DllImport("dwmapi")] static extern int DwmUnregisterThumbnail(IntPtr id);
+        [DllImport("dwmapi")] static extern int DwmQueryThumbnailSourceSize(IntPtr id, out SIZE s);
+        [DllImport("dwmapi")] static extern int DwmUpdateThumbnailProperties(IntPtr id, ref PROPS p);
+        [DllImport("dwmapi")] static extern int DwmEnableBlurBehindWindow(IntPtr h, ref BLUR b);
+        [DllImport("gdi32")] static extern IntPtr CreateRectRgn(int a, int b, int c, int d);
+        [DllImport("gdi32")] static extern bool DeleteObject(IntPtr h);
+        [DllImport("user32")] static extern bool SetForegroundWindow(IntPtr h);
 
-        readonly TabRun run; readonly TabPlan plan; readonly List<Card> cards = new List<Card>(); readonly Thumbs icons;
-        readonly Spring sx, sy; readonly IntPtr was;
-        readonly DispatcherTimer poll = new DispatcherTimer(), wait = new DispatcherTimer();
-        int sel, moves, rows;
+        class Card { public Win W; public Border Pic; public Image Small, Big; public IntPtr Live; public Rect Box; }
 
-        // Mở bảng, hoặc chuyển luôn nếu đã thả Alt. Trả null khi không cần bảng.
-        public static Switcher Open(TabRun run, Thumbs icons)
+        const int Hold = 60; // bấm rồi thả nhanh hơn chừng này thì chuyển luôn, bảng không hiện (ms)
+        const int Away = -30000;
+        readonly Thumbs icons; readonly List<Card> cards = new List<Card>(); readonly DispatcherTimer poll = new DispatcherTimer(DispatcherPriority.Input), wait = new DispatcherTimer(DispatcherPriority.Send);
+        readonly Border ring = new Border(); readonly TranslateTransform at = new TranslateTransform(); readonly Spring sx, sy;
+        TabRun run; TabPlan plan; IntPtr was; bool seen; int sel, moves, rows, turn; Task<Backdrop> behind;
+
+        // Đang có một lượt Alt + Tab
+        public bool Busy { get { return run != null; } }
+
+        public Switcher(Thumbs icons) : base(300, 200, 30, 1)
         {
-            bool current; List<Win> l = Recent.List(out current);
-            if (run.Cancel || l.Count == 0) { run.Closed = true; return null; }
-            if (run.Done) { run.Closed = true; Recent.Go(l[TabPlan.Start(l.Count, current, run.First, run.Moves)].H); return null; }
-            System.Drawing.Rectangle a = Forms.Screen.FromPoint(Forms.Cursor.Position).WorkingArea;
-            Switcher s = new Switcher(l, TabPlan.For(l.Count, a.Width / Dpi * 0.86, a.Height / Dpi * 0.86), current, run, icons);
-            s.Center(); return s;
-        }
-
-        Switcher(List<Win> wins, TabPlan plan, bool current, TabRun run, Thumbs icons) : base(plan.W, plan.H, 30)
-        {
-            this.plan = plan; this.run = run; this.icons = icons; was = Windows0.GetForegroundWindow(); Title = "SuperWidgets Alt+Tab";
-            moves = run.Moves; sel = TabPlan.Start(plan.Count, current, run.First, moves);
-
-            Border ring = Ui.At(Root, new Border(), 0, 0, plan.CardW, plan.CardH); ring.CornerRadius = new CornerRadius(18); ring.Background = Pal.Fill; ring.BorderBrush = Pal.Accent; ring.BorderThickness = new Thickness(2); ring.IsHitTestVisible = false;
-            TranslateTransform at = new TranslateTransform(); ring.RenderTransform = at;
-            sx = new Spring(plan.X(sel), 0.22, 0.86, delegate(double v) { at.X = v; }); sy = new Spring(plan.Y(sel), 0.22, 0.86, delegate(double v) { at.Y = v; });
-            at.X = sx.Value; at.Y = sy.Value;
-
-            for (int i = 0; i < plan.Count; i++)
-            {
-                int k = i; Card c = new Card { W = wins[i] }; cards.Add(c);
-                Tap t = Ui.At(Root, new Tap(Pal.Fill, 18, 0), plan.X(i), plan.Y(i), plan.CardW, plan.CardH);
-                c.Small = Ui.At(t, new Image(), 11, 8, 20, 20); c.Small.IsHitTestVisible = false; RenderOptions.SetBitmapScalingMode(c.Small, BitmapScalingMode.HighQuality);
-                Ui.At(t, Ui.Text(c.W.Title, 12.5, true, Pal.Text), 38, 2, plan.CardW - 50, TabPlan.Head - 2);
-                c.Pic = Ui.At(t, new Border(), 8, TabPlan.Head, plan.CardW - 16, plan.PicH); c.Pic.CornerRadius = new CornerRadius(12); c.Pic.IsHitTestVisible = false; c.Pic.Background = Pal.Fill;
-                c.Big = new Image { Width = 44, Height = 44 }; RenderOptions.SetBitmapScalingMode(c.Big, BitmapScalingMode.HighQuality); c.Pic.Child = c.Big;
-                t.Click += delegate { Select(k); Commit(); };
-            }
-            Pictures();
-
+            this.icons = icons; Title = "SuperWidgets Alt+Tab"; Topmost = true; AllowsTransparency = false; Background = Brushes.Transparent;
+            ring.CornerRadius = new CornerRadius(18); ring.Background = Pal.Fill; ring.BorderBrush = Pal.Accent; ring.BorderThickness = new Thickness(2); ring.IsHitTestVisible = false; ring.RenderTransform = at;
+            sx = new Spring(0, 0.16, 0.92, delegate(double v) { at.X = v; }); sy = new Spring(0, 0.16, 0.92, delegate(double v) { at.Y = v; });
             // Đang giữ Alt: mọi phím còn lọt tới đây đều bỏ qua, để Windows không mở menu hệ thống của bảng
             PreviewKeyDown += delegate(object s, KeyEventArgs e) { e.Handled = true; }; PreviewKeyUp += delegate(object s, KeyEventArgs e) { e.Handled = true; };
+            Deactivated += delegate { if (seen) Finish(); }; // bấm ra ngoài
+            MouseDown += delegate(object s, MouseButtonEventArgs e) { if (!CardPx.Contains(Forms.Cursor.Position)) Cancel(); };
             // Thả Alt lúc Windows không cho app nghe phím (hộp thoại quyền, màn hình khoá) thì vẫn phải biết
-            poll.Interval = TimeSpan.FromMilliseconds(60); poll.Tick += delegate { Sync(); if (!TabKey.AltHeld) Commit(); }; poll.Start();
-            wait.Interval = TimeSpan.FromMilliseconds(90); wait.Tick += delegate { wait.Stop(); if (Leaving) return; base.Appear(); Shoot(); };
+            poll.Interval = TimeSpan.FromMilliseconds(60); poll.Tick += delegate { Sync(); if (run != null && !TabKey.AltHeld) Commit(); };
+            wait.Tick += delegate { wait.Stop(); Reveal(); };
+            Closing += delegate(object s, System.ComponentModel.CancelEventArgs e) { if (!Leaving) e.Cancel = true; };
+            X = Away; Y = Away; Show(); MoveCard(Away, Away);
+        }
+        protected override int ExStyle { get { return 0x80; } }
+        protected override void OnSourceInitialized(EventArgs e)
+        {
+            base.OnSourceInitialized(e);
+            // Nền trong suốt theo từng điểm ảnh, do DWM ghép
+            HwndSource.FromHwnd(Hwnd).CompositionTarget.BackgroundColor = Colors.Transparent;
+            IntPtr r = CreateRectRgn(0, 0, -1, -1); BLUR b = new BLUR { Flags = 3, Enable = 1, Region = r }; DwmEnableBlurBehindWindow(Hwnd, ref b); DeleteObject(r);
         }
 
-        // Bấm Alt + Tab thật nhanh thì chuyển luôn, không chớp bảng ra
-        public override void Appear() { wait.Start(); }
+        // Nạp sẵn icon và mã vẽ lúc máy rảnh, để lần bấm đầu tiên cũng nhanh
+        public void Warm()
+        {
+            if (Busy || seen) return;
+            foreach (Win w in Windows0.List()) Art(w);
+            bool c; List<Win> l = Recent.List(out c); if (l.Count > 0) { Fill(l, TabPlan.For(l.Count, 1200, 700)); Clear(); }
+        }
+        public void End() { Finish(); Leave(null); }
+
+        public void Begin(TabRun r)
+        {
+            bool current; List<Win> l = Recent.List(out current);
+            if (r.Cancel || l.Count == 0) { r.Closed = true; return; }
+            if (r.Done) { r.Closed = true; Recent.Go(l[TabPlan.Start(l.Count, current, r.First, r.Moves)].H); return; }
+            Forms.Screen on = Forms.Screen.FromPoint(Forms.Cursor.Position); System.Drawing.Rectangle a = on.WorkingArea, full = on.Bounds;
+            was = Windows0.GetForegroundWindow(); run = r; turn++; moves = r.Moves; rows = r.Rows;
+            TabPlan p = TabPlan.For(l.Count, a.Width / Dpi * 0.86, a.Height / Dpi * 0.86); sel = TabPlan.Start(p.Count, current, r.First, moves);
+            bool again = seen; // bảng cũ đang tan dở: dùng tiếp ngay tại chỗ, nền kính giữ nguyên vì chụp lại sẽ dính chính nó
+            if (again) Clear();
+            Fill(l, p); sx.Jump(p.X(sel)); sy.Jump(p.Y(sel));
+            int w = (int)Math.Round(p.W * Dpi), h = (int)Math.Round(p.H * Dpi), x = a.X + (a.Width - w) / 2, y = a.Y + (a.Height - h) * 2 / 5;
+            place = new System.Drawing.Point(x, y);
+            System.Drawing.Rectangle area = System.Drawing.Rectangle.Intersect(System.Drawing.Rectangle.Inflate(new System.Drawing.Rectangle(x, y, w, h), 80, 80), full);
+            if (!again || behind == null) behind = Task.Factory.StartNew(delegate { return Look(area); });
+            poll.Start();
+            if (again) Reveal(); else { wait.Interval = TimeSpan.FromMilliseconds(Math.Max(1, Hold - r.Age)); wait.Start(); }
+        }
+        System.Drawing.Point place;
+
+        // Chụp nền ở luồng khác, trong lúc còn đợi xem người dùng có thả phím ngay không
+        static Backdrop Look(System.Drawing.Rectangle r)
+        {
+            using (System.Drawing.Bitmap b = new System.Drawing.Bitmap(r.Width, r.Height, System.Drawing.Imaging.PixelFormat.Format32bppRgb))
+            {
+                try { using (System.Drawing.Graphics g = System.Drawing.Graphics.FromImage(b)) g.CopyFromScreen(r.X, r.Y, 0, 0, b.Size); }
+                catch (Win32Exception) { } // màn hình đang khoá
+                return new Backdrop(r, b);
+            }
+        }
+
+        void Reveal()
+        {
+            if (run == null) return;
+            if (!behind.IsCompleted) { int t = turn; behind.ContinueWith(delegate { Dispatcher.BeginInvoke(DispatcherPriority.Send, (Action)delegate { if (t == turn) Reveal(); }); }); return; }
+            Sync(); if (run == null) return;
+            if (behind.IsFaulted) { Debug.WriteLine(behind.Exception); behind = null; } else SetBackdrop(behind.Result);
+            seen = true; MoveCard(place.X, place.Y); SetForegroundWindow(Hwnd); Activate();
+            show.Response = 0.2; show.Damping = 1; show.Done = null; show.To(1);
+        }
+
+        void Fill(List<Win> wins, TabPlan p)
+        {
+            plan = p; Resize(p.W, p.H); Root.Children.Clear(); cards.Clear();
+            ring.Width = p.CardW; ring.Height = p.CardH; ring.HorizontalAlignment = HorizontalAlignment.Left; ring.VerticalAlignment = VerticalAlignment.Top; Root.Children.Add(ring);
+            for (int i = 0; i < p.Count; i++)
+            {
+                int k = i; Card c = new Card { W = wins[i] }; cards.Add(c); double x = p.X(i), y = p.Y(i);
+                Tap t = Ui.At(Root, new Tap(Pal.Fill, 18, 0), x, y, p.CardW, p.CardH);
+                c.Small = Ui.At(t, new Image(), 11, 8, 20, 20); c.Small.IsHitTestVisible = false; RenderOptions.SetBitmapScalingMode(c.Small, BitmapScalingMode.HighQuality);
+                Ui.At(t, Ui.Text(c.W.Title, 12.5, true, Pal.Text), 38, 2, p.CardW - 50, TabPlan.Head - 2);
+                t.Click += delegate { if (run == null) return; Select(k); Commit(); };
+                Rect room = new Rect(x + 8, y + TabPlan.Head, p.CardW - 16, p.PicH); SIZE z;
+                if (!Windows0.IsIconic(c.W.H) && DwmRegisterThumbnail(Hwnd, c.W.H, out c.Live) == 0 && DwmQueryThumbnailSourceSize(c.Live, out z) == 0 && z.W > 0 && z.H > 0)
+                {
+                    double s = Math.Min(room.Width / z.W, room.Height / z.H), w = z.W * s, h = z.H * s;
+                    c.Box = new Rect(room.X + (room.Width - w) / 2, room.Y + (room.Height - h) / 2, w, h);
+                }
+                else
+                {
+                    Unhook(c); // cửa sổ đang thu nhỏ thì không có hình, dùng icon lớn
+                    c.Pic = Ui.At(t, new Border(), 8, TabPlan.Head, room.Width, room.Height); c.Pic.CornerRadius = new CornerRadius(12); c.Pic.IsHitTestVisible = false; c.Pic.Background = Pal.Fill;
+                    c.Big = new Image { Width = 44, Height = 44 }; RenderOptions.SetBitmapScalingMode(c.Big, BitmapScalingMode.HighQuality); c.Pic.Child = c.Big;
+                }
+            }
+            Pictures();
+        }
+        static void Unhook(Card c) { if (c.Live != IntPtr.Zero) DwmUnregisterThumbnail(c.Live); c.Live = IntPtr.Zero; }
+        void Clear() { foreach (Card c in cards) Unhook(c); }
+
+        // Kính phóng nhẹ và rõ dần khi hiện: ảnh thu nhỏ đi theo đúng từng khung
+        protected override void Flexed(double scale, double ink)
+        {
+            if (cards == null || cards.Count == 0) return;
+            double mx = plan.W / 2, my = plan.H / 2, ox = (Width - plan.W) / 2 + mx, oy = (Height - plan.H) / 2 + my;
+            foreach (Card c in cards)
+            {
+                if (c.Live == IntPtr.Zero) continue;
+                RECT d; d.L = Px(ox + (c.Box.Left - mx) * scale); d.T = Px(oy + (c.Box.Top - my) * scale); d.R = Px(ox + (c.Box.Right - mx) * scale); d.B = Px(oy + (c.Box.Bottom - my) * scale);
+                PROPS p = new PROPS { Flags = 1 | 4 | 8, Dest = d, Opacity = (byte)Math.Round(255 * ink), Visible = ink > 0.004 ? 1 : 0 };
+                DwmUpdateThumbnailProperties(c.Live, ref p);
+            }
+        }
+        static int Px(double v) { return (int)Math.Round(v * Dpi); }
 
         // Luồng nghe phím vừa ghi thêm gì đó
         public void Sync()
         {
-            if (Leaving) return;
-            if (run.Cancel) { Dismiss(); Back(); return; }
+            if (run == null) return;
+            if (run.Cancel) { Cancel(); return; }
             int m = run.Moves, r = run.Rows;
             if (m != moves || r != rows) { Select(plan.Vertical(TabPlan.Wrap(sel + m - moves, plan.Count), r - rows)); moves = m; rows = r; }
             if (run.Done) Commit();
+        }
+
+        void Select(int i) { sel = i; if (seen) { sx.To(plan.X(i)); sy.To(plan.Y(i)); } else { sx.Jump(plan.X(i)); sy.Jump(plan.Y(i)); } }
+
+        void Commit()
+        {
+            IntPtr h = cards[sel].W.H; run.Closed = true;
+            bool shown = seen; seen = false; // cửa sổ kia lên trước là bảng mất tiêu điểm, đừng coi đó là bấm ra ngoài
+            if (Windows0.IsWindow(h)) Recent.Go(h); // đổi cửa sổ trước khi đóng bảng: lúc này app còn quyền
+            seen = shown; Finish();
+        }
+
+        void Cancel()
+        {
+            bool shown = seen; seen = false; if (shown) Back(); seen = shown; Finish();
         }
 
         // Huỷ: trả bàn phím về cửa sổ cũ. Cửa sổ đó có thể vừa tự ẩn (ô tìm file), khi ấy lấy cửa sổ đang hiện gần nhất
@@ -204,45 +316,23 @@ namespace SuperWidgets
             foreach (Card c in cards) if (Windows0.IsWindowVisible(c.W.H) && !Windows0.IsIconic(c.W.H)) { Windows0.Activate(c.W.H); return; }
         }
 
-        void Select(int i) { sel = i; sx.To(plan.X(i)); sy.To(plan.Y(i)); }
-
-        void Commit()
+        // Hết lượt: tan nhanh rồi nằm chờ ngoài màn hình
+        void Finish()
         {
-            if (Leaving || run.Closed) return;
-            run.Closed = true; IntPtr h = cards[sel].W.H;
-            if (Windows0.IsWindow(h)) Recent.Go(h); // đổi cửa sổ trước khi đóng bảng: lúc này app còn quyền
-            Dismiss();
+            if (run != null) run.Closed = true;
+            run = null; turn++; poll.Stop(); wait.Stop();
+            if (!seen) { Clear(); behind = null; return; }
+            show.Response = 0.13; show.Damping = 1; show.Done = delegate { if (run != null) return; seen = false; behind = null; Clear(); MoveCard(Away, Away); }; show.To(0);
         }
 
-        public override void Dismiss() { run.Closed = true; poll.Stop(); wait.Stop(); base.Dismiss(); }
-
+        ImageSource Art(Win w)
+        {
+            BitmapSource b = w.Aumid.Length > 0 ? icons.Get("shell:AppsFolder\\" + w.Aumid, 0) : null;
+            return b ?? (w.Exe.Length > 0 ? icons.Get(w.Exe, 0) : null);
+        }
         public void Pictures()
         {
-            foreach (Card c in cards)
-            {
-                BitmapSource b = c.W.Aumid.Length > 0 ? icons.Get("shell:AppsFolder\\" + c.W.Aumid, 0) : null;
-                if (b == null && c.W.Exe.Length > 0) b = icons.Get(c.W.Exe, 0);
-                if (b != null && c.Small.Source != b) { c.Small.Source = b; c.Big.Source = b; }
-            }
-        }
-
-        // Chụp các cửa sổ ở luồng nền, cửa sổ đang chọn trước. Cửa sổ thu nhỏ hoặc bị treo thì giữ icon.
-        void Shoot()
-        {
-            Queue<Card> todo = new Queue<Card>(); for (int i = 0; i < cards.Count; i++) todo.Enqueue(cards[(sel + i) % cards.Count]);
-            int w = (int)((plan.CardW - 16) * Dpi * 1.5), h = (int)(plan.PicH * Dpi * 1.5);
-            for (int n = 0; n < 3; n++)
-                ThreadPool.QueueUserWorkItem(delegate
-                {
-                    while (!run.Closed)
-                    {
-                        Card c; lock (todo) { if (todo.Count == 0) return; c = todo.Dequeue(); }
-                        BitmapSource b = null;
-                        try { b = Windows0.Shot(c.W.H, w, h); } catch (Exception) { } // thiếu bộ nhớ, cửa sổ vừa đóng…: giữ icon
-                        if (b == null) continue;
-                        Dispatcher.BeginInvoke((Action)delegate { if (Leaving) return; c.Pic.Child = null; c.Pic.Background = new ImageBrush(b) { Stretch = Stretch.Uniform }; c.Pic.Opacity = 0; Ui.Fade(c.Pic, 1, 0.16); });
-                    }
-                });
+            foreach (Card c in cards) { ImageSource b = Art(c.W); if (b != null && c.Small.Source != b) { c.Small.Source = b; if (c.Big != null) c.Big.Source = b; } }
         }
     }
 }

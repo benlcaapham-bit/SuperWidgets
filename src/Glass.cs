@@ -38,13 +38,20 @@ namespace SuperWidgets
                 using (Graphics g = Graphics.FromImage(b))
                 using (TextureBrush t = new TextureBrush(src, System.Drawing.Drawing2D.WrapMode.TileFlipXY))
                 { g.CompositingMode = CompositingMode.SourceCopy; t.TranslateTransform(Pad, Pad); g.FillRectangle(t, 0, 0, b.Width, b.Height); }
-                BitmapData d = b.LockBits(new Rectangle(0, 0, b.Width, b.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
-                Sharp = BitmapSource.Create(b.Width, b.Height, 96, 96, PixelFormats.Bgr32, null, d.Scan0, d.Stride * b.Height, d.Stride);
-                int[] px = new int[b.Width * b.Height];
-                Marshal.Copy(d.Scan0, px, 0, px.Length);
-                b.UnlockBits(d);
-                Shrink(px, b.Width, b.Height);
+                Read(b);
             }
+        }
+        // Ảnh đã chụp dư đủ lề quanh kính nên không cần lặp mép: nhanh hơn hẳn
+        public Backdrop(Rectangle area, Bitmap src) { Bounds = area; Read(src); }
+
+        void Read(Bitmap b)
+        {
+            BitmapData d = b.LockBits(new Rectangle(0, 0, b.Width, b.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+            Sharp = BitmapSource.Create(b.Width, b.Height, 96, 96, PixelFormats.Bgr32, null, d.Scan0, d.Stride * b.Height, d.Stride);
+            int[] px = new int[b.Width * b.Height];
+            Marshal.Copy(d.Scan0, px, 0, px.Length);
+            b.UnlockBits(d);
+            Shrink(px, b.Width, b.Height);
             for (int i = 0; i < 3; i++) Blur(soft, sw, sh, 4);
             Soft = BitmapSource.Create(sw, sh, 96, 96, PixelFormats.Bgr32, null, soft, sw * 4);
             Sharp.Freeze(); Soft.Freeze();

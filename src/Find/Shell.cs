@@ -95,7 +95,14 @@ namespace SuperFind
         {
             if (h.AppId != null)
             {
-                Process.Start(new ProcessStartInfo(Explorer, "\"shell:AppsFolder\\" + h.AppId + "\"") { UseShellExecute = false });
+                string app = "shell:AppsFolder\\" + h.AppId;
+                // Mở thẳng: nhờ explorer.exe mở hộ chậm hơn chừng nửa giây. Mục nào không mở thẳng được mới nhờ
+                try { using (Process.Start(new ProcessStartInfo(app) { UseShellExecute = true, WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) })) { } }
+                catch (System.ComponentModel.Win32Exception ex)
+                {
+                    if (ex.NativeErrorCode == 1223) throw;
+                    using (Process.Start(new ProcessStartInfo(Explorer, "\"" + app + "\"") { UseShellExecute = false })) { }
+                }
                 return;
             }
             ProcessStartInfo si = new ProcessStartInfo(h.Path);

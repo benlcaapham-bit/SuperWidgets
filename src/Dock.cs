@@ -167,14 +167,27 @@ namespace SuperWidgets
         void Slide(bool show)
         {
             if (show == shown) return;
-            shown = show;
+            shown = show; int my = ++turn;
             if (show && Auto && slide.Value > H * 0.9 * Dpi) // còn thấy dock thì ảnh chụp sẽ dính chính nó
             {
                 // Dock sắp trượt lên trên một cửa sổ: lấy đúng hình đang ở dưới nó làm nền kính
                 Rectangle r = Rectangle.Intersect(Rectangle.Inflate(new Rectangle(X, HomeY, CardPx.Width, CardPx.Height), 200, 80), screen);
-                bool ok;
-                using (Bitmap b = Capture.Take(r, out ok)) if (ok) { SetBackdrop(new Backdrop(b, r)); caught = true; }
+                // Chụp và làm mờ mất vài chục mili giây nên làm ở luồng nền, xong mới trượt lên
+                System.Threading.ThreadPool.QueueUserWorkItem(delegate
+                {
+                    Backdrop back = null; bool ok;
+                    try { using (Bitmap b = Capture.Take(r, out ok)) if (ok) back = new Backdrop(b, r); }
+                    catch (Exception) { } // thiếu bộ nhớ, màn hình vừa đổi…: giữ nền cũ
+                    Dispatcher.BeginInvoke((Action)delegate { if (my != turn || Leaving) return; if (back != null) { SetBackdrop(back); caught = true; } Move(true); });
+                });
+                return;
             }
+            Move(show);
+        }
+        int turn; // lần đổi hiện/ẩn mới nhất; ảnh chụp cho lần cũ thì bỏ
+
+        void Move(bool show)
+        {
             slide.Damping = show ? 0.82 : 1;
             if (show) See(true); slide.Done = null; slide.To(show ? 0 : Away);
             if (!show) { if (slide.Moving) slide.Done = delegate { if (!shown) See(false); }; else See(false); }

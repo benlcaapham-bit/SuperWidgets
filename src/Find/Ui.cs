@@ -577,7 +577,20 @@ namespace SuperFind
             finally { modal--; }
         }
 
-        void Open(Hit h, bool admin) { Try(delegate { ShellOps.Open(h, admin); HideNow(); }); }
+        // Ẩn ngay rồi mở ở luồng nền: Windows có thể mất vài giây (quét virus, hỏi quyền, ổ đĩa đang ngủ) và cửa sổ không được đơ theo
+        void Open(Hit h, bool admin)
+        {
+            HideNow();
+            Thread t = new Thread(delegate()
+            {
+                Exception bad = null;
+                try { ShellOps.Open(h, admin); }
+                catch (Exception ex) { bad = ex; }
+                Win32Exception w = bad as Win32Exception;
+                if (bad != null && (w == null || w.NativeErrorCode != 1223)) Post(delegate { Fail(bad); }); // 1223 = người dùng bấm Không ở hộp thoại quyền
+            });
+            t.SetApartmentState(ApartmentState.STA); t.IsBackground = true; t.Start();
+        }
         void RevealItem(Hit h) { Try(delegate { ShellOps.Reveal(h); HideNow(); }); }
         void CopyPath(Hit h) { Try(delegate { Clipboard.SetText(h.Path); SetStatus("Đã chép: " + h.Path); }); }
 

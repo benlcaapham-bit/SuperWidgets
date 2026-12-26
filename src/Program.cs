@@ -117,6 +117,13 @@ namespace SuperWidgets
             bool kept = false; try { FilesCard.MoveTo(w + @"\b.txt", w + @"\c.txt", false); } catch (IOException) { kept = true; }
             Check(kept && File.ReadAllText(w + @"\b.txt") == "b" && File.ReadAllText(w + @"\c.txt") == "c", "không ghi đè file trùng tên");
             FilesCard.MoveTo(w + @"\b.txt", w + @"\d.txt", false); Check(File.ReadAllText(w + @"\d.txt") == "b", "đổi tên file");
+            using (System.Drawing.Bitmap pic = new System.Drawing.Bitmap(300, 200))
+            {
+                for (int y = 0; y < 200; y++) for (int x = 0; x < 300; x++) pic.SetPixel(x, y, System.Drawing.Color.FromArgb(x % 256, y, (x * 7 + y * 3) % 256));
+                Backdrop bd = new Backdrop(pic, new System.Drawing.Rectangle(0, 0, 300, 200)); int bw = 300 + 2 * Backdrop.Pad, bh = 200 + 2 * Backdrop.Pad; int[] got = new int[bw * bh]; bd.Sharp.CopyPixels(got, bw * 4, 0); int wrong = 0;
+                for (int y = 0; y < bh; y++) for (int x = 0; x < bw; x++) if ((got[y * bw + x] & 0xFFFFFF) != (pic.GetPixel(Backdrop.Flip(x - Backdrop.Pad, 300), Backdrop.Flip(y - Backdrop.Pad, 200)).ToArgb() & 0xFFFFFF)) wrong++;
+                Check(wrong == 0 && Backdrop.Flip(-1, 9) == 0 && Backdrop.Flip(9, 9) == 8, "nền kính lặp đối xứng ở mép");
+            }
             Readable(); Springs(); TabTests.Run(Check);
             float v; bool m; Check(Volume.Read(out v, out m), "đọc âm lượng: " + (v * 100).ToString("0"));
             fails += SuperFind.Tests.Run("test-work");

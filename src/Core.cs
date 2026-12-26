@@ -62,6 +62,7 @@ namespace SuperWidgets
         [DllImport("user32")] static extern IntPtr GetDC(IntPtr h);
         [DllImport("user32")] static extern int ReleaseDC(IntPtr h, IntPtr dc);
         [DllImport("gdi32")] static extern int SetStretchBltMode(IntPtr dc, int m);
+        [DllImport("gdi32")] static extern bool BitBlt(IntPtr to, int x, int y, int w, int h, IntPtr from, int sx, int sy, int op);
         [DllImport("gdi32")] static extern bool StretchBlt(IntPtr to, int x, int y, int w, int h, IntPtr from, int sx, int sy, int sw, int sh, int op);
 
         // ok = false: màn hình đang khoá, ảnh trả về màu đen
@@ -76,8 +77,9 @@ namespace SuperWidgets
                 {
                     MONITORINFO i = new MONITORINFO(); i.cb = Marshal.SizeOf(typeof(MONITORINFO)); ok = GetMonitorInfoW(m, ref i);
                     double kx = (i.All.R - i.All.L) / (double)s.Width, ky = (i.All.B - i.All.T) / (double)s.Height;
-                    dc = GetDC(IntPtr.Zero); SetStretchBltMode(to, 4);
-                    ok = ok && StretchBlt(to, 0, 0, r.Width, r.Height, dc, i.All.L + (int)Math.Round((r.X - s.X) * kx), i.All.T + (int)Math.Round((r.Y - s.Y) * ky), (int)Math.Round(r.Width * kx), (int)Math.Round(r.Height * ky), 0xCC0020);
+                    dc = GetDC(IntPtr.Zero);
+                    if (kx == 1 && ky == 1) ok = ok && BitBlt(to, 0, 0, r.Width, r.Height, dc, i.All.L + r.X - s.X, i.All.T + r.Y - s.Y, 0xCC0020);
+                    else { SetStretchBltMode(to, 4); ok = ok && StretchBlt(to, 0, 0, r.Width, r.Height, dc, i.All.L + (int)Math.Round((r.X - s.X) * kx), i.All.T + (int)Math.Round((r.Y - s.Y) * ky), (int)Math.Round(r.Width * kx), (int)Math.Round(r.Height * ky), 0xCC0020); }
                 }
                 finally { if (dc != IntPtr.Zero) ReleaseDC(IntPtr.Zero, dc); if (old != IntPtr.Zero) SetThreadDpiAwarenessContext(old); g.ReleaseHdc(to); }
             }

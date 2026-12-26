@@ -27,8 +27,13 @@ namespace SuperWidgets
                     ProcessStartInfo si = new ProcessStartInfo(what) { UseShellExecute = true };
                     if (args != null) si.Arguments = args;
                     if (admin) si.Verb = "runas";
-                    else if (what.StartsWith("shell:", StringComparison.OrdinalIgnoreCase)) si = new ProcessStartInfo("explorer.exe", what) { UseShellExecute = false };
-                    using (Process.Start(si)) { }
+                    // Mở thẳng: nhờ explorer.exe mở hộ chậm hơn chừng nửa giây. Mục nào không mở thẳng được mới nhờ
+                    try { using (Process.Start(si)) { } }
+                    catch (System.ComponentModel.Win32Exception ex)
+                    {
+                        if (admin || ex.NativeErrorCode == 1223 || !what.StartsWith("shell:", StringComparison.OrdinalIgnoreCase)) throw;
+                        using (Process.Start(new ProcessStartInfo("explorer.exe", what) { UseShellExecute = false })) { }
+                    }
                 }
                 catch (System.ComponentModel.Win32Exception ex) { if (ex.NativeErrorCode != 1223) Say(ex); } // 1223: bấm Không ở hộp thoại quyền
                 catch (FileNotFoundException ex) { Say(ex); }

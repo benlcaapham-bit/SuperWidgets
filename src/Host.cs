@@ -180,7 +180,21 @@ namespace SuperWidgets
                 try { w.Tick(); } finally { Spring.Instant = false; }
                 w.SetBackdrop(WallAt(w.CardPx));
             }
-            if (++beat % 5 == 0 && Wallpaper.Stamp() != wall) Refresh();
+            if (++beat % 5 == 0) CheckWall();
+        }
+
+        // Hỏi hình nền có lúc phải chờ Explorer hoặc ổ đĩa, nên không làm ở luồng giao diện
+        int checking;
+        void CheckWall()
+        {
+            if (System.Threading.Interlocked.Exchange(ref checking, 1) == 1) return;
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                string now = null;
+                try { now = Wallpaper.Stamp(); } catch (System.IO.IOException) { } catch (UnauthorizedAccessException) { } catch (System.Security.SecurityException) { }
+                finally { System.Threading.Interlocked.Exchange(ref checking, 0); }
+                if (now != null) ear.Dispatcher.BeginInvoke((Action)delegate { if (!Ending && now != wall) Refresh(); });
+            });
         }
 
         Widget Create(string id)

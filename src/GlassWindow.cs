@@ -200,7 +200,7 @@ namespace SuperWidgets
             View(); Push();
         }
 
-        public void Appear() { show.To(1); }
+        public virtual void Appear() { show.To(1); }
         public void Leave(Action then)
         {
             if (Leaving) { if (then != null) Closed += delegate { then(); }; return; }

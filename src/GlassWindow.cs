@@ -118,6 +118,9 @@ namespace SuperWidgets
         }
         // scale: độ phóng của tấm kính lúc này, ink: độ rõ của nội dung
         protected virtual void Flexed(double scale, double ink) { }
+        protected void Reflex() { Flex(); }
+        // Lần chọn sáng tối kế tiếp áp dụng ngay, không chuyển dần từ màu cũ
+        protected void Untone() { toned = false; }
 
         // Đổi hẳn cỡ tấm kính cùng cửa sổ, dùng khi cửa sổ đang ẩn
         protected void Resize(double w, double h)

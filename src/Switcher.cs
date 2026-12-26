@@ -154,6 +154,8 @@ namespace SuperWidgets
         [DllImport("gdi32")] static extern IntPtr CreateRectRgn(int a, int b, int c, int d);
         [DllImport("gdi32")] static extern bool DeleteObject(IntPtr h);
         [DllImport("user32")] static extern bool SetForegroundWindow(IntPtr h);
+        [DllImport("user32")] static extern int GetWindowLongW(IntPtr h, int i);
+        [DllImport("user32")] static extern int SetWindowLongW(IntPtr h, int i, int v);
 
         class Card { public Win W; public Border Pic; public Image Small, Big; public IntPtr Live; public Rect Box; }
 
@@ -174,14 +176,22 @@ namespace SuperWidgets
             // Đang giữ Alt: mọi phím còn lọt tới đây đều bỏ qua, để Windows không mở menu hệ thống của bảng
             PreviewKeyDown += delegate(object s, KeyEventArgs e) { e.Handled = true; }; PreviewKeyUp += delegate(object s, KeyEventArgs e) { e.Handled = true; };
             Deactivated += delegate { if (seen) Finish(); }; // bấm ra ngoài
-            MouseDown += delegate(object s, MouseButtonEventArgs e) { if (!CardPx.Contains(Forms.Cursor.Position)) Cancel(); };
+            MouseDown += delegate(object s, MouseButtonEventArgs e) { if (run != null && !CardPx.Contains(Forms.Cursor.Position)) Cancel(); };
             // Thả Alt lúc Windows không cho app nghe phím (hộp thoại quyền, màn hình khoá) thì vẫn phải biết
             poll.Interval = TimeSpan.FromMilliseconds(60); poll.Tick += delegate { Sync(); if (run != null && !TabKey.AltHeld) Commit(); };
             wait.Tick += delegate { wait.Stop(); Reveal(); };
             Closing += delegate(object s, System.ComponentModel.CancelEventArgs e) { if (!Leaving) e.Cancel = true; };
             X = Away; Y = Away; Show(); MoveCard(Away, Away);
         }
-        protected override int ExStyle { get { return 0x80; } }
+        // Lúc nằm chờ hoặc đang tan thì không được nhận tiêu điểm, kẻo bàn phím rơi vào một cửa sổ không ai thấy
+        const int Quiet = 0x08000000;
+        protected override int ExStyle { get { return 0x80 | Quiet; } }
+        void Mute(bool on) { int x = GetWindowLongW(Hwnd, -20); SetWindowLongW(Hwnd, -20, on ? x | Quiet : x & ~Quiet); }
+        protected override IntPtr Hook(IntPtr h, int msg, IntPtr w, IntPtr l, ref bool done)
+        {
+            if (msg == 0x21 && run == null) { done = true; return new IntPtr(4); } // bấm trúng lúc đang tan: bỏ qua cú bấm
+            return IntPtr.Zero;
+        }
         protected override void OnSourceInitialized(EventArgs e)
         {
             base.OnSourceInitialized(e);
@@ -235,9 +245,11 @@ namespace SuperWidgets
             if (run == null) return;
             if (!behind.IsCompleted) { int t = turn; behind.ContinueWith(delegate { Dispatcher.BeginInvoke(DispatcherPriority.Send, (Action)delegate { if (t == turn) Reveal(); }); }); return; }
             Sync(); if (run == null) return;
+            MoveCard(place.X, place.Y); // tới chỗ trước rồi mới chọn sáng tối theo nền ở đó
+            if (!seen) Untone();
             if (behind.IsFaulted) { Debug.WriteLine(behind.Exception); behind = null; } else SetBackdrop(behind.Result);
-            seen = true; MoveCard(place.X, place.Y); SetForegroundWindow(Hwnd); Activate();
-            show.Response = 0.2; show.Damping = 1; show.Done = null; show.To(1);
+            seen = true; Mute(false); SetForegroundWindow(Hwnd); Activate();
+            show.Response = 0.2; show.Damping = 1; show.Done = null; show.To(1); Reflex();
         }
 
         void Fill(List<Win> wins, TabPlan p)
@@ -273,6 +285,7 @@ namespace SuperWidgets
         protected override void Flexed(double scale, double ink)
         {
             if (cards == null || cards.Count == 0) return;
+            if (run == null && seen && show.Value < 0.03) { Park(); return; } // mắt không còn thấy gì: cất luôn, không đợi lò xo dừng hẳn
             double mx = plan.W / 2, my = plan.H / 2, ox = (Width - plan.W) / 2 + mx, oy = (Height - plan.H) / 2 + my;
             foreach (Card c in cards)
             {
@@ -300,7 +313,8 @@ namespace SuperWidgets
         {
             IntPtr h = cards[sel].W.H; run.Closed = true;
             bool shown = seen; seen = false; // cửa sổ kia lên trước là bảng mất tiêu điểm, đừng coi đó là bấm ra ngoài
-            if (Windows0.IsWindow(h)) Recent.Go(h); // đổi cửa sổ trước khi đóng bảng: lúc này app còn quyền
+            if (!Windows0.IsWindow(h)) { if (shown) Back(); } // cửa sổ vừa tự đóng
+            else Recent.Go(h); // đổi cửa sổ trước khi đóng bảng: lúc này app còn quyền
             seen = shown; Finish();
         }
 
@@ -322,7 +336,12 @@ namespace SuperWidgets
             if (run != null) run.Closed = true;
             run = null; turn++; poll.Stop(); wait.Stop();
             if (!seen) { Clear(); behind = null; return; }
-            show.Response = 0.13; show.Damping = 1; show.Done = delegate { if (run != null) return; seen = false; behind = null; Clear(); MoveCard(Away, Away); }; show.To(0);
+            Mute(true); show.Response = 0.13; show.Damping = 1; show.Done = null; show.To(0);
+        }
+        void Park()
+        {
+            seen = false; behind = null; Clear(); MoveCard(Away, Away);
+            if (Windows0.GetForegroundWindow() == Hwnd) Back();
         }
 
         ImageSource Art(Win w)

@@ -151,7 +151,7 @@ namespace SuperWidgets
         {
             string now = Wallpaper.Stamp();
             if (now != wall) { walls.Clear(); Wallpaper.Reset(); wall = now; }
-            if (GlassFx.Usable != usable) { usable = GlassFx.Usable; Build(); RebuildDock(); RebuildIsland(); return; }
+            if (GlassFx.Usable != usable) { usable = GlassFx.Usable; Build(); RebuildDock(); RebuildIsland(); if (tabs != null) { tabs.End(); tabs = null; } UseTabs(); return; }
             if (dock != null) dock.Place();
             if (island != null) island.Place();
             foreach (Widget w in Widgets) { Point p = Spot(w); if (p.X != w.X || p.Y != w.Y) w.Glide(p); w.SetBackdrop(WallAt(w.CardPx)); }

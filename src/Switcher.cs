@@ -100,13 +100,13 @@ namespace SuperWidgets
     // Thứ tự dùng gần đây của các cửa sổ.
     static class Recent
     {
-        [DllImport("user32")] static extern IntPtr GetAncestor(IntPtr h, uint f);
+        [DllImport("user32")] static extern void SwitchToThisWindow(IntPtr h, bool alt);
         [DllImport("user32")] static extern IntPtr GetLastActivePopup(IntPtr h);
         static readonly List<IntPtr> order = new List<IntPtr>();
 
         public static void Seen(IntPtr h)
         {
-            h = GetAncestor(h, 3); // hộp thoại thì tính cho cửa sổ chính của nó
+            h = Windows0.Owner(h); // hộp thoại thì tính cho cửa sổ chính của nó
             if (h == IntPtr.Zero || Windows0.Mine(h) || Dock.Shellish(h)) return;
             order.Remove(h); order.Insert(0, h);
         }
@@ -114,7 +114,7 @@ namespace SuperWidgets
         // current: cửa sổ đầu danh sách chính là cửa sổ đang dùng
         public static List<Win> List(out bool current)
         {
-            IntPtr f = Windows0.GetForegroundWindow(); Seen(f); f = GetAncestor(f, 3);
+            IntPtr f = Windows0.GetForegroundWindow(); Seen(f); f = Windows0.Owner(f);
             order.RemoveAll(delegate(IntPtr h) { return !Windows0.IsWindow(h); });
             List<Win> all = Windows0.List(), r = new List<Win>();
             foreach (IntPtr h in order) { Win w = all.Find(delegate(Win q) { return q.H == h; }); if (w != null) { r.Add(w); all.Remove(w); } }
@@ -126,7 +126,11 @@ namespace SuperWidgets
         public static void Go(IntPtr h)
         {
             IntPtr p = Windows0.IsIconic(h) ? h : GetLastActivePopup(h); // đang mở hộp thoại thì đưa hộp thoại lên
+            bool small = Windows0.IsIconic(h);
             Windows0.Activate(p != IntPtr.Zero && Windows0.IsWindowVisible(p) ? p : h); Seen(h);
+            if (!small) return;
+            // Cửa sổ chạy quyền quản trị bỏ qua lệnh phóng lên của app thường: nhờ Windows chuyển hộ
+            DispatcherTimer t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) }; t.Tick += delegate { t.Stop(); if (Windows0.IsIconic(h)) SwitchToThisWindow(h, true); }; t.Start();
         }
     }
 
@@ -187,10 +191,17 @@ namespace SuperWidgets
         public void Sync()
         {
             if (Leaving) return;
-            if (run.Cancel) { Dismiss(); if (was != IntPtr.Zero && Windows0.IsWindow(was)) Windows0.Activate(was); return; }
+            if (run.Cancel) { Dismiss(); Back(); return; }
             int m = run.Moves, r = run.Rows;
             if (m != moves || r != rows) { Select(plan.Vertical(TabPlan.Wrap(sel + m - moves, plan.Count), r - rows)); moves = m; rows = r; }
             if (run.Done) Commit();
+        }
+
+        // Huỷ: trả bàn phím về cửa sổ cũ. Cửa sổ đó có thể vừa tự ẩn (ô tìm file), khi ấy lấy cửa sổ đang hiện gần nhất
+        void Back()
+        {
+            if (was != IntPtr.Zero && Windows0.IsWindowVisible(was)) { Windows0.Activate(was); return; }
+            foreach (Card c in cards) if (Windows0.IsWindowVisible(c.W.H) && !Windows0.IsIconic(c.W.H)) { Windows0.Activate(c.W.H); return; }
         }
 
         void Select(int i) { sel = i; sx.To(plan.X(i)); sy.To(plan.Y(i)); }

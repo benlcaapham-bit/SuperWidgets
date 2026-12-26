@@ -21,7 +21,8 @@ namespace SuperWidgets
         public Action<TabRun> Begin; public Action Changed;
         const int Tab = 9, Esc = 0x1B, Left = 0x25, Up = 0x26, Right = 0x27, Down = 0x28;
         const int Pace = 110; // giữ phím thì đi chậm lại cho kịp nhìn (ms)
-        readonly HashSet<int> eaten = new HashSet<int>(); TabRun run; long last;
+        const int Stale = 1500; // lâu hơn mọi nhịp lặp phím: lần thả phím trước đã lọt vào cửa sổ quản trị hay màn hình khoá
+        readonly Dictionary<int, long> eaten = new Dictionary<int, long>(); TabRun run; long last;
 
         static bool IsAlt(int vk) { return vk == 0x12 || vk == 0xA4 || vk == 0xA5; }
 
@@ -34,20 +35,21 @@ namespace SuperWidgets
                 if (IsAlt(vk)) { TabRun r = run; run = null; if (live) { r.Done = true; Changed(); } return false; }
                 return eaten.Remove(vk);
             }
-            bool repeat = eaten.Contains(vk);
+            long at; bool repeat = eaten.TryGetValue(vk, out at);
+            if (repeat) { if (ms - at > Stale || ms < at) { eaten.Remove(vk); repeat = false; } else eaten[vk] = ms; }
             if (vk == Tab)
             {
                 if (!alt) return repeat; // đã thả Alt mà vẫn giữ Tab: đừng gõ Tab vào cửa sổ vừa mở
                 if (other && !live) return repeat;
                 if (repeat && (!live || ms - last < Pace)) return true;
-                last = ms; eaten.Add(vk); int d = shift ? -1 : 1;
+                last = ms; eaten[vk] = ms; int d = shift ? -1 : 1;
                 if (live) { run.Moves += d; Changed(); } else { run = new TabRun(d); Begin(run); }
                 return true;
             }
             if (vk != Esc && (vk < Left || vk > Down)) return false;
             if (!live) return repeat;
             if (repeat && (vk == Esc || ms - last < Pace)) return true;
-            last = ms; eaten.Add(vk);
+            last = ms; eaten[vk] = ms;
             if (vk == Esc) run.Cancel = true;
             else if (vk == Left) run.Moves--; else if (vk == Right) run.Moves++;
             else if (vk == Up) run.Rows--; else run.Rows++;

@@ -32,7 +32,7 @@ namespace SuperWidgets
         readonly Dictionary<Rectangle, Backdrop> walls = new Dictionary<Rectangle, Backdrop>();
         [DllImport("user32")] static extern bool RegisterShellHookWindow(IntPtr h);
         readonly int shellHook = RegisterWindowMessageW("SHELLHOOK");
-        Dock dock;
+        readonly List<Dock> docks = new List<Dock>(); string docksFor = ""; // mỗi màn hình một dock, màn hình chính đứng đầu
         HwndSource ear; WinEvent onFront; IntPtr hook;
         string wall = ""; int beat, rebuild, chase;
         public bool IconsHidden; bool usable = GlassFx.Usable;
@@ -41,14 +41,24 @@ namespace SuperWidgets
         public bool DockOn { get { return Config.On("on.dock", true); } }
         public void RebuildDock()
         {
-            if (dock != null) { dock.End(); dock = null; }
-            if (DockOn) { dock = new Dock(this); dock.Begin(); }
+            foreach (Dock d in docks) d.End();
+            docks.Clear(); docksFor = Screens(); quickAt = startAt = null;
+            if (DockOn)
+            {
+                List<Forms.Screen> all = new List<Forms.Screen>(Forms.Screen.AllScreens); all.Sort(delegate(Forms.Screen a, Forms.Screen b) { return b.Primary.CompareTo(a.Primary); });
+                foreach (Forms.Screen s in all) docks.Add(new Dock(this, s));
+                foreach (Dock d in docks) d.Begin();
+            }
             HideTaskbar();
         }
-        public void PlaceDock() { if (dock != null) dock.Place(); }
+        static string Screens() { string r = ""; foreach (Forms.Screen s in Forms.Screen.AllScreens) r += s.DeviceName + s.Bounds + s.Primary + ";"; return r; }
+        // Cắm, rút hoặc đổi độ phân giải màn hình thì dựng lại dock cho đúng
+        public void PlaceDock() { if (DockOn && docksFor != Screens()) { RebuildDock(); return; } foreach (Dock d in docks) d.Place(); }
+        public void PinsChanged(Dock by) { foreach (Dock d in docks) if (d != by) d.Repin(); }
+        Dock DockUnderMouse() { Point p = Forms.Cursor.Position; return docks.Find(delegate(Dock d) { return d.Under(p); }) ?? (docks.Count > 0 ? docks[0] : null); }
         // Chỉ ẩn taskbar gốc khi đã có dock thay thế
-        public void HideTaskbar() { if (DockOn && Config.On("hidebar", true)) Taskbar.Hide(); else Taskbar.Show(); if (dock != null) dock.Place(); }
-        public void PinToDock(string id, string name) { if (dock != null) dock.Pin(id, name); }
+        public void HideTaskbar() { if (DockOn && Config.On("hidebar", true)) Taskbar.Hide(); else Taskbar.Show(); PlaceDock(); }
+        public void PinToDock(string id, string name) { if (docks.Count > 0) docks[0].Pin(id, name); }
 
         // ---------- Menu Start ----------
 
@@ -60,37 +70,41 @@ namespace SuperWidgets
             if (Config.On("on.island", true)) { island = new Island(this); island.Begin(); }
         }
         // Con trỏ đang ở trên widget hoặc dock của app (người dùng đang tự chỉnh ở đó nên không cần báo thêm)
-        public bool PointerInside { get { if ((dock != null && dock.IsMouseOver) || (quick != null && !quick.Leaving)) return true; foreach (Widget w in Widgets) if (w.IsMouseOver) return true; return false; } }
+        public bool PointerInside { get { if (docks.Exists(delegate(Dock d) { return d.IsMouseOver; }) || (quick != null && !quick.Leaving)) return true; foreach (Widget w in Widgets) if (w.IsMouseOver) return true; return false; } }
 
-        QuickPanel quick;
+        QuickPanel quick; Dock quickAt;
         public bool QuickOpen { get { return quick != null && !quick.Leaving; } }
-        public void ToggleQuick()
+        public void ToggleQuick(Dock at)
         {
             if (quick != null && !quick.Leaving) { quick.Dismiss(); return; }
-            if (dock == null || (DateTime.UtcNow - GlassPopup.LostAt).TotalMilliseconds < 400) return;
-            dock.Quiet(OpenQuick);
+            if ((DateTime.UtcNow - GlassPopup.LostAt).TotalMilliseconds < 400) return;
+            quickAt = at; at.Quiet(OpenQuick);
         }
         void OpenQuick()
         {
-            if (QuickOpen || dock == null) return;
-            Rectangle a = Forms.Screen.PrimaryScreen.WorkingArea; Point at = dock.QuickAt; quick = new QuickPanel(this); Rectangle c = quick.CardPx;
+            if (QuickOpen || quickAt == null) return;
+            Rectangle a = quickAt.Area; Point at = quickAt.QuickAt; quick = new QuickPanel(this); Rectangle c = quick.CardPx;
             quick.OpenAt(Math.Max(a.Left + 8, Math.Min(a.Right - 8, at.X) - c.Width), at.Y - c.Height);
         }
 
-        StartMenu start;
+        StartMenu start; Dock startAt;
         public bool StartOpen { get { return start != null && !start.Leaving; } }
+        public bool StartOpenAt(Dock d) { return StartOpen && startAt == d; }
         public void UseStart() { if (Config.On("start", true)) WinKey.On(ear.Handle); else WinKey.Off(ear.Handle); }
-        // Trả false nếu người dùng muốn dùng Start gốc
-        public bool ToggleStart()
+        // Trả false nếu người dùng muốn dùng Start gốc. Bấm phím Windows thì mở ở màn hình đang có con trỏ.
+        public bool ToggleStart(Dock from = null)
         {
             if (!Config.On("start", true)) return false;
             if (start != null && !start.Leaving) { start.Dismiss(); return true; }
-            Rectangle a = Forms.Screen.PrimaryScreen.WorkingArea; double d = GlassWindow.Dpi;
-            Point at = dock != null ? dock.StartAt : new Point(a.X + (int)(16 * d), a.Bottom - (int)(12 * d));
+            startAt = from ?? DockUnderMouse();
+            Rectangle a = startAt != null ? startAt.Area : Forms.Screen.PrimaryScreen.WorkingArea; double d = GlassWindow.Dpi;
+            Point at = startAt != null ? startAt.StartAt : new Point(a.X + (int)(16 * d), a.Bottom - (int)(12 * d));
             start = new StartMenu(this, StartMenu.Tall((at.Y - a.Top) / d - 16)); Rectangle c = start.CardPx;
             start.OpenAt(Math.Max(a.Left + 8, Math.Min(a.Right - 8 - c.Width, at.X)), at.Y - c.Height);
             return true;
         }
+
+        public void UseFind() { if (Config.On("find", true)) FindFiles.On(); else FindFiles.Off(); }
 
         // ---------- Alt + Tab ----------
 
@@ -121,6 +135,7 @@ namespace SuperWidgets
             Player.Start(); Focus0.Ended += Rang;
             RebuildDock(); RebuildIsland();
             UseStart(); UseTabs(); AppList.Refresh();
+            UseFind();
             Build();
             if (Config.On("hideicons", false)) ShowIcons(false);
             SystemEvents.DisplaySettingsChanged += delegate { Later(); };
@@ -148,16 +163,16 @@ namespace SuperWidgets
             string now = Wallpaper.Stamp();
             if (now != wall) { walls.Clear(); Wallpaper.Reset(); wall = now; }
             if (GlassFx.Usable != usable) { usable = GlassFx.Usable; Build(); RebuildDock(); RebuildIsland(); return; }
-            if (dock != null) dock.Place();
+            PlaceDock();
             if (island != null) island.Place();
             foreach (Widget w in Widgets) { Point p = Spot(w); if (p.X != w.X || p.Y != w.Y) w.Glide(p); w.SetBackdrop(WallAt(w.CardPx)); }
         }
 
         void OnSecond()
         {
-            if (rebuild > 0 && (Desktop.IconList() != IntPtr.Zero || --rebuild == 0)) { rebuild = 0; if (dock != null) { dock.Forget(); RebuildDock(); } Build(); if (Config.On("hideicons", false)) ShowIcons(false); }
-            Focus0.Tick();
-            if (dock != null) dock.Tick();
+            if (rebuild > 0 && (Desktop.IconList() != IntPtr.Zero || --rebuild == 0)) { rebuild = 0; if (docks.Count > 0) { foreach (Dock d in docks) d.Forget(); RebuildDock(); } Build(); if (Config.On("hideicons", false)) ShowIcons(false); }
+            Focus0.Tick(); FindFiles.Tick();
+            foreach (Dock d in docks) d.Tick();
             if (island != null) island.Tick();
             foreach (Widget w in Widgets.ToArray()) {
                 w.Sink();
@@ -165,7 +180,21 @@ namespace SuperWidgets
                 try { w.Tick(); } finally { Spring.Instant = false; }
                 w.SetBackdrop(WallAt(w.CardPx));
             }
-            if (++beat % 5 == 0 && Wallpaper.Stamp() != wall) Refresh();
+            if (++beat % 5 == 0) CheckWall();
+        }
+
+        // Hỏi hình nền có lúc phải chờ Explorer hoặc ổ đĩa, nên không làm ở luồng giao diện
+        int checking;
+        void CheckWall()
+        {
+            if (System.Threading.Interlocked.Exchange(ref checking, 1) == 1) return;
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                string now = null;
+                try { now = Wallpaper.Stamp(); } catch (System.IO.IOException) { } catch (UnauthorizedAccessException) { } catch (System.Security.SecurityException) { }
+                finally { System.Threading.Interlocked.Exchange(ref checking, 0); }
+                if (now != null) ear.Dispatcher.BeginInvoke((Action)delegate { if (!Ending && now != wall) Refresh(); });
+            });
         }
 
         Widget Create(string id)
@@ -358,7 +387,7 @@ namespace SuperWidgets
             else if (msg == 0x312 && w.ToInt32() == WinKey.HotId) { ToggleStart(); done = true; }
             else if (msg == 0x312 && (w.ToInt32() == TabKey.HotId || w.ToInt32() == TabKey.HotId + 1)) { OnTabs(true); done = true; }
             else if (msg == TabKey.Msg) { OnTabs(false); done = true; }
-            else if (msg == shellHook && dock != null) { int c = w.ToInt32() & 0xFFFF; if (c == 0x8006) dock.Flash(l); else dock.Poke(); }
+            else if (msg == shellHook) { int c = w.ToInt32() & 0xFFFF; foreach (Dock d in docks) if (c == 0x8006) d.Flash(l); else d.Poke(); }
             else if (msg == 0x16 && w != IntPtr.Zero) Restore();
             else if (msg == 0x10) { done = true; Quit(); }
             return IntPtr.Zero;
@@ -370,9 +399,9 @@ namespace SuperWidgets
             Ending = true;
             second.Stop(); settle.Stop(); front.Stop(); UnhookWinEvent(hook);
             if (island != null) island.End(); Player.Stop();
-            Restore(); Bright.Clear();
+            Restore(); Bright.Clear(); FindFiles.Off();
             tray.Visible = false; tray.Dispose(); WinKey.Off(ear.Handle); TabKey.Off(); if (tabIcons != null) tabIcons.Stop();
-            if (dock != null) dock.End();
+            foreach (Dock d in docks) d.End();
             foreach (Widget w in Widgets) { w.Stop(); w.Leave(null); }
             // Để widget tan đi rồi mới thoát
             DispatcherTimer t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(420) };

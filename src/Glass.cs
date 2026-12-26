@@ -33,22 +33,33 @@ namespace SuperWidgets
         public Backdrop(Bitmap src, Rectangle area)
         {
             Bounds = Rectangle.Inflate(area, Pad, Pad);
-            using (Bitmap b = new Bitmap(Bounds.Width, Bounds.Height, PixelFormat.Format32bppRgb))
-            {
-                using (Graphics g = Graphics.FromImage(b))
-                using (TextureBrush t = new TextureBrush(src, System.Drawing.Drawing2D.WrapMode.TileFlipXY))
-                { g.CompositingMode = CompositingMode.SourceCopy; t.TranslateTransform(Pad, Pad); g.FillRectangle(t, 0, 0, b.Width, b.Height); }
-                BitmapData d = b.LockBits(new Rectangle(0, 0, b.Width, b.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
-                Sharp = BitmapSource.Create(b.Width, b.Height, 96, 96, PixelFormats.Bgr32, null, d.Scan0, d.Stride * b.Height, d.Stride);
-                int[] px = new int[b.Width * b.Height];
-                Marshal.Copy(d.Scan0, px, 0, px.Length);
-                b.UnlockBits(d);
-                Shrink(px, b.Width, b.Height);
-            }
+            int[] px = Mirror(src, Bounds.Width, Bounds.Height);
+            Sharp = BitmapSource.Create(Bounds.Width, Bounds.Height, 96, 96, PixelFormats.Bgr32, null, px, Bounds.Width * 4);
+            Shrink(px, Bounds.Width, Bounds.Height);
             for (int i = 0; i < 3; i++) Blur(soft, sw, sh, 4);
             Soft = BitmapSource.Create(sw, sh, 96, 96, PixelFormats.Bgr32, null, soft, sw * 4);
             Sharp.Freeze(); Soft.Freeze();
         }
+
+        // Chép thẳng từng hàng, nhanh hơn hẳn cọ hoa văn của GDI+: bảng kính và dock dựng nền này mỗi lần hiện
+        static int[] Mirror(Bitmap src, int w, int h)
+        {
+            int n = src.Width, m = src.Height; int[] p = new int[w * h];
+            BitmapData d = src.LockBits(new Rectangle(0, 0, n, m), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+            try
+            {
+                for (int y = 0; y < h; y++)
+                {
+                    int o = y * w, mid = Math.Min(n, w - Pad);
+                    Marshal.Copy(new IntPtr(d.Scan0.ToInt64() + (long)Flip(y - Pad, m) * d.Stride), p, o + Pad, mid);
+                    for (int x = 0; x < Pad; x++) p[o + x] = p[o + Pad + Flip(x - Pad, n)];
+                    for (int x = Pad + mid; x < w; x++) p[o + x] = p[o + Pad + Flip(x - Pad, n)];
+                }
+            }
+            finally { src.UnlockBits(d); }
+            return p;
+        }
+        public static int Flip(int i, int n) { i = ((i % (2 * n)) + 2 * n) % (2 * n); return i < n ? i : 2 * n - 1 - i; }
 
         void Shrink(int[] p, int w, int h)
         {

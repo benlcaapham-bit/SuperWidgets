@@ -1,3 +1,5 @@
 *.exe
 test-work/
 ket-qua.txt
+
+rust/target/

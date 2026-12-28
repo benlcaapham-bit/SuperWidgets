@@ -70,7 +70,7 @@ namespace SuperWidgets
         {
             if (thread != 0) return;
             signal = 0;
-            foreach (byte k in new byte[] { 0x86, 0x84, 0x83, 0x82, 0x87 }) if (RegisterHotKey(hear, HotId, 0x4008, k)) { signal = k; break; } // Win + F23, F21, F20… tuỳ cái nào còn trống
+            foreach (byte k in new byte[] { 0x86, 0x84, 0x87 }) if (RegisterHotKey(hear, HotId, 0x4008, k)) { signal = k; break; } // Win + F23, F21, F20… tuỳ cái nào còn trống
             if (signal == 0) return;
             Thread t = new Thread(delegate()
             {

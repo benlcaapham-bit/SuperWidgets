@@ -207,8 +207,9 @@ pub fn listen(ear: HWND, start: bool, tab: bool) {
     }
     let hot = |id: usize, m: u32, k: u8| unsafe { RegisterHotKey(Some(ear), id as i32, HOT_KEY_MODIFIERS(0x4000 | m), k as u32).is_ok() };
     let free = [0x86u8, 0x84, 0x83, 0x82, 0x87];
-    // Có bản Windows cho nhiều app cùng giữ một tổ hợp Win + phím, nên chọn phím khác với bản C# (F20) để không mở nhầm
-    let start = if start { [0x82u8, 0x87, 0x86, 0x84, 0x83].into_iter().find(|&k| hot(HOT_START, 8, k)).unwrap_or(0) } else { 0 };
+    // Có bản Windows cho nhiều app cùng giữ một tổ hợp Win + phím, nên chọn phím khác với bản C# để không mở nhầm.
+    // Tránh F18, F19, F20: Windows dành Win + các phím này cho nút trên bút cảm ứng, bấm là mở Snip & Sketch
+    let start = if start { [0x80u8, 0x7C, 0x87, 0x86, 0x84].into_iter().find(|&k| hot(HOT_START, 8, k)).unwrap_or(0) } else { 0 };
     let tab = if tab {
         free.into_iter().find(|&k| {
             hot(HOT_TAB, 1, k) && (hot(HOT_TAB + 1, 5, k) || unsafe {

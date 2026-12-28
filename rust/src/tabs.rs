@@ -1,6 +1,6 @@
 // Alt + Tab và phím Windows: nghe phím ở luồng riêng, tính toán bảng, và bảng kính hiện mọi cửa sổ.
 use crate::{dock::*, gfx::*, glass::*, sys::{self, Win, hw}};
-use std::{cell::RefCell, collections::{HashMap, VecDeque}, sync::{Arc, Mutex, atomic::{AtomicBool, AtomicI32, AtomicIsize, Ordering::SeqCst}}, time::Instant};
+use std::{cell::RefCell, collections::{HashMap, VecDeque}, sync::{Arc, Mutex, atomic::{AtomicBool, AtomicI32, AtomicIsize, Ordering::SeqCst}}, time::{Duration, Instant}};
 use std::os::windows::io::AsRawHandle;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
@@ -19,10 +19,15 @@ pub struct Run {
     pub done: AtomicBool,   // đã thả Alt
     pub cancel: AtomicBool, // đã bấm Esc
     pub closed: AtomicBool, // giao diện đã xử lý xong
+    born: Option<Instant>,  // lúc bấm phím
 }
 impl Run {
     pub fn new(first: i32) -> Arc<Self> {
-        Arc::new(Run { first, moves: first.into(), ..Default::default() })
+        Arc::new(Run { first, moves: first.into(), born: Some(Instant::now()), ..Default::default() })
+    }
+    /// Còn phải đợi bao lâu mới hiện bảng, tính từ lúc bấm phím chứ không phải từ lúc dựng xong bảng.
+    pub fn wait(&self) -> Duration {
+        HOLD.saturating_sub(self.born.map_or(HOLD, |b| b.elapsed()))
     }
 }
 pub enum Out {
@@ -31,6 +36,8 @@ pub enum Out {
 }
 const TAB: u32 = 9;
 const ESC: u32 = 0x1B;
+const HOLD: Duration = Duration::from_millis(60); // bấm rồi thả nhanh hơn chừng này thì chuyển luôn, không hiện bảng
+pub const TIMER: usize = 2; // hẹn giờ hiện bảng
 const PACE: u64 = 110; // giữ phím thì đi chậm lại cho kịp nhìn (ms)
 
 /// Phím nào thuộc về bảng Alt + Tab.
@@ -307,18 +314,18 @@ pub struct Switch {
     x: Spring,
     y: Spring,
     lit: Vec<Spring>,
-    pub at: Instant,
     pub shown: bool,
     pub was: isize,
     pub leaving: bool,
 }
 impl Switch {
-    pub fn new(p: Panel, run: Arc<Run>, wins: Vec<(Win, String)>, plan: Plan, current: bool, was: isize) -> Self {
+    pub fn new(mut p: Panel, run: Arc<Run>, wins: Vec<(Win, String)>, plan: Plan, current: bool, was: isize) -> Self {
+        (p.show.response, p.show.damping) = (0.2, 1.0); // hiện dứt khoát, không nảy
         let moves = run.moves.load(SeqCst);
         let sel = first(plan.count, current, run.first, moves);
         let a = plan.at(sel);
         let n = plan.count;
-        Switch { p, run, wins: wins.into_iter().take(n).map(|(w, k)| (w, 0, k)).collect(), plan, sel, moves, rows: 0, x: Spring::new(a[0], 0.22, 0.86), y: Spring::new(a[1], 0.22, 0.86), lit: vec![Spring::new(0.0, 0.2, 1.0); n], at: Instant::now(), shown: false, was, leaving: false }
+        Switch { p, run, wins: wins.into_iter().take(n).map(|(w, k)| (w, 0, k)).collect(), plan, sel, moves, rows: 0, x: Spring::new(a[0], 0.16, 0.92), y: Spring::new(a[1], 0.16, 0.92), lit: vec![Spring::new(0.0, 0.2, 1.0); n], shown: false, was, leaving: false }
     }
     /// Bấm Alt + Tab thật nhanh thì chuyển luôn, không chớp bảng ra.
     pub fn show(&mut self) {
@@ -368,6 +375,7 @@ impl Switch {
         self.run.closed.store(true, SeqCst);
         self.leaving = true;
         self.p.away();
+        self.p.show.response = 0.16;
         self.drop_thumbs();
     }
     fn drop_thumbs(&mut self) {
@@ -467,6 +475,13 @@ mod tests {
         assert!(!d.key(TAB, false, true, false, true, 0)); // Ctrl + Alt + Tab
         assert!(!d.down(0x25) && !d.down(ESC) && !d.down(0x73)); // Alt + mũi tên, Alt + Esc, Alt + F4
         assert!(d.begun.is_empty() && d.changed == 0);
+    }
+    #[test]
+    fn the_wait_counts_from_the_key_press() {
+        let mut r = Run { born: Some(Instant::now()), ..Default::default() };
+        assert!(r.wait() > Duration::from_millis(30) && r.wait() <= HOLD);
+        r.born = Instant::now().checked_sub(HOLD);
+        assert_eq!(r.wait(), Duration::ZERO);
     }
     #[test]
     fn quick_press_switches_once() {

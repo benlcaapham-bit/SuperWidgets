@@ -1162,9 +1162,6 @@ impl App {
             f.pulse(self.hunt.as_ref());
         }
         if let Some(t) = self.tabs.as_mut().filter(|t| !t.leaving) {
-            if !t.shown && now - t.at > Duration::from_millis(80) {
-                t.show();
-            }
             // Thả Alt lúc Windows không cho app nghe phím (hộp thoại quyền, màn hình khoá) thì vẫn phải biết
             if !self.sample && !sys::down(VK_MENU) {
                 let end = t.chosen();
@@ -2493,6 +2490,21 @@ impl App {
         }).collect();
         self.tabs = Some(Switch::new(p, run, wins, plan, current, front.0 as isize));
         self.trimmed = false;
+        self.show_tabs();
+    }
+    /// Hiện bảng khi đã giữ phím đủ lâu, chưa đủ thì hẹn đúng lúc đó quay lại.
+    pub fn show_tabs(&mut self) {
+        unsafe { _ = KillTimer(Some(self.ear), tabs::TIMER) };
+        let Some(t) = self.tabs.as_mut().filter(|t| !t.leaving && !t.shown) else { return };
+        // Dựng bảng mất một lúc, trong khi đó có thể đã thả phím
+        if let Some(e) = t.sync() {
+            return self.end_tabs(e);
+        }
+        let left = t.run.wait();
+        if left.is_zero() {
+            return t.show();
+        }
+        unsafe { SetTimer(Some(self.ear), tabs::TIMER, left.as_millis() as u32 + 1, None) };
     }
     fn end_tabs(&mut self, e: End) {
         let Some(t) = &mut self.tabs else { return };

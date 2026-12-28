@@ -21,7 +21,7 @@ pub struct Focus {
     left: f64,
     ends: Option<Instant>,
 }
-thread_local! { static FOCUS: Cell<Focus> = const { Cell::new(Focus { length: 1500, left: 1500.0, ends: None }) }; }
+thread_local! { static FOCUS: Cell<Focus> = const { Cell::new(Focus { length: 1500, left: 1500.0, ends: None }) }; static WORK: Cell<u32> = const { Cell::new(25) }; }
 impl Focus {
     pub fn get() -> Self {
         FOCUS.get()
@@ -33,6 +33,13 @@ impl Focus {
     /// Chọn thời lượng mà chưa chạy
     pub fn set(minutes: u32) {
         FOCUS.set(Focus { length: minutes * 60, left: minutes as f64 * 60.0, ends: None });
+        if Self::get().work() {
+            WORK.set(minutes);
+        }
+    }
+    /// Số phút của phiên tập trung gần nhất: nghỉ xong thì mời làm lại đúng chừng đó.
+    fn again() -> u32 {
+        WORK.get()
     }
     /// Vừa hết giờ: đặt lại và trả thời lượng của phiên, tính bằng giây.
     pub fn finished() -> Option<u32> {
@@ -133,6 +140,7 @@ enum Key {
     Cancel,
     Again,
     Focus,
+    Deep,
     Short,
     Long,
 }
@@ -207,9 +215,10 @@ impl Page {
                 if *on {
                     v.extend(timer(68.0));
                 } else {
-                    v.push(t(Key::Focus, [18.0, 72.0, 112.0, 32.0], 16.0, true, 1.0));
-                    v.push(t(Key::Short, [138.0, 72.0, 86.0, 32.0], 16.0, false, 0.8));
-                    v.push(t(Key::Long, [232.0, 72.0, 90.0, 32.0], 16.0, false, 0.8));
+                    v.push(t(Key::Focus, [18.0, 72.0, 102.0, 32.0], 16.0, true, 1.0));
+                    v.push(t(Key::Deep, [126.0, 72.0, 64.0, 32.0], 16.0, true, 1.0));
+                    v.push(t(Key::Short, [196.0, 72.0, 58.0, 32.0], 16.0, false, 0.8));
+                    v.push(t(Key::Long, [260.0, 72.0, 64.0, 32.0], 16.0, false, 0.8));
                 }
             }
             _ => {}
@@ -234,7 +243,7 @@ struct Face {
     ran: String,
     total: String,
     bars: [f32; 4],
-    lit: [[Spring; 2]; 10], // rê chuột, bấm
+    lit: [[Spring; 2]; 11], // rê chuột, bấm
     play: Spring,
     bar: Spring,
     fat: Spring,
@@ -339,7 +348,7 @@ impl Face {
             let ([tx, ty, w, h], [hover, press]) = (t.r, self.lit[t.key as usize]);
             g.shift(x, y, 1.0 - 0.08 * press.v, tx + w / 2.0, ty + h / 2.0);
             g.pill(tx, ty, w, h, t.radius, if t.accent { pal.accent } else { pal.fill }, o * (t.rest + (1.0 - t.rest) * hover.v));
-            let word = |s| g.text(s, if h > 31.0 { 12.5 } else { 12.0 }, true, true, [tx, ty - 1.0, w, h], if t.accent { pal.on_accent } else { pal.text }, o);
+            let word = |s: &str| g.text(s, if h > 31.0 { 12.5 } else { 12.0 }, true, true, [tx, ty - 1.0, w, h], if t.accent { pal.on_accent } else { pal.text }, o);
             match t.key {
                 Key::Prev => g.icon(PREV, tx + 11.0, ty + 13.5, pal.text, o, 0.0),
                 Key::Next => g.icon(NEXT, tx + 11.0, ty + 13.5, pal.text, o, 0.0),
@@ -352,8 +361,10 @@ impl Face {
                 Key::Flip => g.icon("M2,12 A2.2,2.2 0 1 1 1.9,12 M6,12 V2 L14,0.5 V10 M10,10.5 A2.2,2.2 0 1 1 9.9,10.5", tx + 8.0, ty + 8.0, pal.text, o, 1.5),
                 Key::Pause => word(if Focus::get().running() { "Tạm dừng" } else { "Tiếp tục" }),
                 Key::Cancel => word("Huỷ"),
-                Key::Again => word(if matches!(page, Page::Done { work: true, .. }) { "Nghỉ 5 phút" } else { "Bắt đầu 25" }),
+                Key::Again if matches!(page, Page::Done { work: true, .. }) => word("Nghỉ 5 phút"),
+                Key::Again => word(&format!("Bắt đầu {}", Focus::again())),
                 Key::Focus => word("Tập trung 25"),
+                Key::Deep => word("45 phút"),
                 Key::Short => word("Nghỉ 5"),
                 Key::Long => word("Nghỉ 15"),
             }
@@ -419,7 +430,7 @@ impl Island {
         p.ink = 0.80;
         p.show.jump(1.0);
         let s = |response, damping| Spring::new(0.0, response, damping);
-        let f = Face { page: Page::Rest { song: false, timer: false }, old: None, mix: Spring::new(1.0, 0.32, 1.0), from: 0.0, track: song.track.clone(), art: song.art.clone(), time: Roll::new(), big: Roll::new(), left: Roll::new(), day: String::new(), moon: String::new(), ran: String::new(), total: String::new(), bars: [3.0; 4], lit: [[s(0.22, 1.0), s(0.26, 0.55)]; 10], play: s(0.22, 1.0), bar: s(0.36, 1.0), fat: s(0.24, 0.8), vol: s(0.36, 1.0) };
+        let f = Face { page: Page::Rest { song: false, timer: false }, old: None, mix: Spring::new(1.0, 0.32, 1.0), from: 0.0, track: song.track.clone(), art: song.art.clone(), time: Roll::new(), big: Roll::new(), left: Roll::new(), day: String::new(), moon: String::new(), ran: String::new(), total: String::new(), bars: [3.0; 4], lit: [[s(0.22, 1.0), s(0.26, 0.55)]; 11], play: s(0.22, 1.0), bar: s(0.36, 1.0), fat: s(0.24, 0.8), vol: s(0.36, 1.0) };
         let mut i = Island {
             p, f, screen, cmds, sample,
             w: Spring::new(84.0, 0.40, 0.72), h: Spring::new(30.0, 0.40, 0.76), slide: Spring::new(-90.0, 0.42, 0.8),
@@ -817,12 +828,12 @@ impl Island {
                 self.expand(g);
             }
             Key::Again => {
-                Focus::begin(if matches!(self.f.page, Page::Done { work: true, .. }) { 5 } else { 25 });
+                Focus::begin(if matches!(self.f.page, Page::Done { work: true, .. }) { 5 } else { Focus::again() });
                 (self.telling, self.open) = (None, false);
                 self.rest();
             }
-            Key::Focus | Key::Short | Key::Long => {
-                Focus::begin(match k { Key::Focus => 25, Key::Short => 5, _ => 15 });
+            Key::Focus | Key::Deep | Key::Short | Key::Long => {
+                Focus::begin(match k { Key::Focus => 25, Key::Deep => 45, Key::Short => 5, _ => 15 });
                 self.expand(g);
             }
         }
@@ -1016,6 +1027,14 @@ mod tests {
         assert!((Focus::get().left() - 100.0).abs() < 0.5);
         Focus::reset();
         assert!(!Focus::get().active() && Focus::get().left() == 300.0);
+    }
+    #[test]
+    fn after_a_break_the_last_focus_length_is_offered_again() {
+        Focus::set(45);
+        Focus::set(5);
+        assert_eq!(Focus::again(), 45);
+        Focus::set(25);
+        assert_eq!(Focus::again(), 25);
     }
     #[test]
     fn every_page_fits_and_its_buttons_stay_inside() {

@@ -1675,7 +1675,7 @@ impl App {
                 let d = &self.docks[n];
                 if let Some((i, kind, mid)) = d.mouse.and_then(|(x, _)| self.strip.at(x - d.cards_x(), d.fits)) {
                     if kind == dockcards::FOCUS {
-                        l.extend([25, 50, 15].map(|m| (format!("Đặt lại phiên {m} phút"), Act::Session(m))));
+                        l.extend([25, 45, 50, 15].map(|m| (format!("Đặt lại phiên {m} phút"), Act::Session(m))));
                     }
                     l.push(("Chuyển thẻ sang trái".into(), if i > 0 { Act::Card(kind, -1) } else { Act::None }));
                     l.push(("Chuyển thẻ sang phải".into(), if i + 1 < d.fits { Act::Card(kind, 1) } else { Act::None }));

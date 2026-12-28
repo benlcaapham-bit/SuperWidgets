@@ -134,7 +134,7 @@ impl Sheet {
         }
     }
 }
-const PRESET: [(u32, &str); 3] = [(25, "25 phút"), (5, "Nghỉ 5"), (15, "Nghỉ 15")];
+const PRESET: [(u32, &str); 4] = [(25, "25 phút"), (45, "45 phút"), (5, "Nghỉ 5"), (15, "Nghỉ 15")];
 pub struct Clock {
     time: Roll,
     count: Roll,
@@ -148,7 +148,7 @@ pub struct Clock {
     page: Swap,
     thumb: Spring,
     part: Spring,
-    taps: Taps, // 0, 1 hai thẻ; 2, 3 lùi và tiến tháng; 4 tên tháng; 5..7 thời lượng; 8 chạy; 9 đặt lại
+    taps: Taps, // 0, 1 hai thẻ; 2, 3 lùi và tiến tháng; 4 tên tháng; 5..8 thời lượng; 9 chạy; 10 đặt lại
 }
 impl Clock {
     pub fn new() -> Self {
@@ -159,7 +159,7 @@ impl Clock {
             taps: Taps::new(&[
                 ([18.0, 76.0, 132.0, 32.0], 16.0, 0.0), ([150.0, 76.0, 132.0, 32.0], 16.0, 0.0),
                 ([214.0, 118.0, 30.0, 30.0], 15.0, 0.0), ([248.0, 118.0, 30.0, 30.0], 15.0, 0.0), ([20.0, 118.0, 150.0, 30.0], 15.0, 0.0),
-                ([22.0, 270.0, 82.0, 30.0], 15.0, 0.0), ([109.0, 270.0, 82.0, 30.0], 15.0, 0.0), ([196.0, 270.0, 82.0, 30.0], 15.0, 0.0),
+                ([20.0, 270.0, 62.0, 30.0], 15.0, 0.0), ([86.0, 270.0, 62.0, 30.0], 15.0, 0.0), ([152.0, 270.0, 62.0, 30.0], 15.0, 0.0), ([218.0, 270.0, 62.0, 30.0], 15.0, 0.0),
                 ([46.0, 312.0, 124.0, 36.0], 18.0, 1.0), ([178.0, 312.0, 76.0, 36.0], 18.0, 0.8),
             ]),
         };
@@ -169,7 +169,7 @@ impl Clock {
     fn live(&mut self) {
         let on = TIMING.get();
         (2..5).for_each(|i| self.taps.all[i].live = !on);
-        (5..10).for_each(|i| self.taps.all[i].live = on);
+        (5..11).for_each(|i| self.taps.all[i].live = on);
     }
     fn show(&mut self, m: Month, way: f32) {
         self.past = Some(std::mem::replace(&mut self.sheet, Sheet::new(m, self.today)));
@@ -192,9 +192,9 @@ impl Clock {
                     self.show(t, if t > (y, m) { 1.0 } else { -1.0 });
                 }
             }
-            5..=7 => Focus::set(PRESET[i - 5].0),
-            8 => Focus::toggle(),
-            9 => Focus::reset(),
+            5..=8 => Focus::set(PRESET[i - 5].0),
+            9 => Focus::toggle(),
+            10 => Focus::reset(),
             _ => {}
         }
         self.timer();
@@ -237,8 +237,8 @@ impl Clock {
         for (i, p) in PRESET.iter().enumerate() {
             self.taps.draw(g, 5 + i, pal.thumb, o, |g, r| word(g, p.1, 12.5, r, pal.text));
         }
-        self.taps.draw(g, 8, pal.accent, o, |g, r| word(g, if f.running() { "Tạm dừng" } else if f.active() { "Tiếp tục" } else { "Bắt đầu" }, 13.5, r, pal.on_accent));
-        self.taps.draw(g, 9, pal.fill, o, |g, r| word(g, "Đặt lại", 13.0, r, pal.text));
+        self.taps.draw(g, 9, pal.accent, o, |g, r| word(g, if f.running() { "Tạm dừng" } else if f.active() { "Tiếp tục" } else { "Bắt đầu" }, 13.5, r, pal.on_accent));
+        self.taps.draw(g, 10, pal.fill, o, |g, r| word(g, "Đặt lại", 13.0, r, pal.text));
     }
 }
 impl Face for Clock {
@@ -305,8 +305,8 @@ impl Face for Clock {
                 self.act(4);
                 self.act(1);
             }
-            3 => self.act(8),
-            _ => self.act(9),
+            3 => self.act(9),
+            _ => self.act(10),
         }
     }
 }
@@ -697,6 +697,21 @@ mod tests {
         c.sheet = Sheet::new((2099, 12), c.today);
         c.act(3);
         assert_eq!(c.sheet.month, (2099, 12));
+    }
+    #[test]
+    fn every_length_can_be_picked_and_started() {
+        let mut c = Clock::new();
+        c.act(1);
+        for (i, p) in PRESET.iter().enumerate() {
+            c.act(5 + i);
+            assert!(Focus::get().length == p.0 * 60 && !Focus::get().running());
+        }
+        c.act(6);
+        c.act(9);
+        assert!(Focus::get().running() && Focus::get().length == 45 * 60);
+        c.act(10);
+        assert!(!Focus::get().active());
+        c.act(0);
     }
     #[test]
     fn sizes_and_uptime_read_naturally() {

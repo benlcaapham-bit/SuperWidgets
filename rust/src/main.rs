@@ -82,6 +82,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             return a.on(h, m, w, l);
         }
         match m {
+            WM_TIMER if w.0 == tabs::TIMER => a.show_tabs(),
             WM_TIMER => {
                 a.tick();
                 if PULLING.get() {

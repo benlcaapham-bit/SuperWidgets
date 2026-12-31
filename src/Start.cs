@@ -352,7 +352,7 @@ namespace SuperWidgets
             List<AppInfo> l = AppList.Find(q); int room = (int)(bodyH / 52) - 3;
             for (int i = 0; i < Math.Min(l.Count, Math.Max(2, room)); i++) { AppInfo a = l[i]; Tap t = Line(list, ref y, a.Name, "Ứng dụng", Pic(a, 32), delegate { Open(a, false); }); t.MouseRightButtonUp += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; Menu(a); }; }
             for (int i = 0; i < settings.GetLength(0) && y + 52 * 3 <= bodyH; i++) { if (f.Length < 2 || !settings[i, 1].Contains(f)) continue; string to = settings[i, 2]; Line(list, ref y, settings[i, 0], "Cài đặt", Glyph("M8,0 V4 M8,12 V16 M0,8 H4 M12,8 H16 M8,4.6 A3.4,3.4 0 1 1 7.9,4.6"), delegate { Go(to); }); }
-            if (y + 52 <= bodyH && FindFiles.Ready) Line(list, ref y, "Tìm file “" + Cut(q) + "”", "Trên máy", Glyph("M2,0 H9 L13,4 V15 H2 Z M9,0 V4 H13"), delegate { Dismiss(); FindFiles.Open(q); });
+            if (y + 52 <= bodyH && FindFiles.Ready) Line(list, ref y, "Tìm file “" + Cut(q) + "”", "Trên máy", Glyph("M2,0 H9 L13,4 V15 H2 Z M9,0 V4 H13"), delegate { FindFiles.Allow(); Dismiss(); Leave(delegate { FindFiles.Open(q); }); });
             if (y + 52 <= bodyH) Line(list, ref y, "Tìm “" + Cut(q) + "” trên web", "Google", Glyph("M7.5,0 A7.5,7.5 0 1 1 7.4,0 M0,7.5 H15 M7.5,0 C2.5,4 2.5,11 7.5,15 M7.5,0 C12.5,4 12.5,11 7.5,15"), delegate { Go("https://www.google.com/search?q=" + Uri.EscapeDataString(q)); });
             page.Children.Clear(); page.Children.Add(list); Fill(); Mark(0);
         }

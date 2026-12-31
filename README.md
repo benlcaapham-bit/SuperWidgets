@@ -65,7 +65,7 @@ Tìm ứng dụng, file và thư mục trên cả máy, chỉ theo tên. Mở b�
 
 ## Alt + Tab
 
-Giữ Alt và bấm Tab để mở bảng kính có ảnh thu nhỏ của các cửa sổ, xếp theo lần dùng gần đây. Bấm tiếp Tab (hoặc Shift + Tab, mũi tên) để chọn, thả Alt để chuyển, hoặc bấm chuột vào ảnh. Esc hoặc bấm ra ngoài để huỷ. Bấm Alt + Tab thật nhanh thì chuyển luôn, bảng không hiện. Tắt "Alt + Tab kính" trong bảng cài đặt để dùng lại bảng của Windows.
+Giữ Alt và bấm Tab để mở bảng kính có hình sống của các cửa sổ, xếp theo lần dùng gần đây. Bấm tiếp Tab (hoặc Shift + Tab, mũi tên) để chọn, thả Alt để chuyển, hoặc bấm chuột vào ảnh. Esc hoặc bấm ra ngoài để huỷ. Bấm Alt + Tab thật nhanh thì chuyển luôn, bảng không hiện. Tắt "Alt + Tab kính" trong bảng cài đặt để dùng lại bảng của Windows.
 
 Cửa sổ đang thu nhỏ chỉ hiện icon. Khi cửa sổ đang dùng chạy quyền quản trị, Windows không cho app nghe phím nên bảng gốc sẽ hiện. App chỉ nhìn các phím trên, không ghi lại phím nào.
 

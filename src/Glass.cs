@@ -34,6 +34,18 @@ namespace SuperWidgets
         {
             Bounds = Rectangle.Inflate(area, Pad, Pad);
             int[] px = Mirror(src, Bounds.Width, Bounds.Height);
+            Finish(px);
+        }
+        // Ảnh đã chụp dư đủ lề quanh kính nên không cần lặp mép
+        public Backdrop(Rectangle area, Bitmap src)
+        {
+            Bounds = area; BitmapData d = src.LockBits(new Rectangle(0, 0, src.Width, src.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
+            int[] px = new int[src.Width * src.Height]; Marshal.Copy(d.Scan0, px, 0, px.Length); src.UnlockBits(d);
+            Finish(px);
+        }
+
+        void Finish(int[] px)
+        {
             Sharp = BitmapSource.Create(Bounds.Width, Bounds.Height, 96, 96, PixelFormats.Bgr32, null, px, Bounds.Width * 4);
             Shrink(px, Bounds.Width, Bounds.Height);
             for (int i = 0; i < 3; i++) Blur(soft, sw, sh, 4);

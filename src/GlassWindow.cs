@@ -121,6 +121,20 @@ namespace SuperWidgets
             double s = (0.9 + 0.1 * show.Value) * (1 + 0.022 * lift.Value);
             // Nhấc lên thì hơi dãn theo chiều đang chuyển động, như gel
             flex.ScaleX = s; flex.ScaleY = s;
+            Flexed(s, Math.Max(0, Math.Min(1, show.Value * 1.4 - 0.4)));
+        }
+        // scale: độ phóng của tấm kính lúc này, ink: độ rõ của nội dung
+        protected virtual void Flexed(double scale, double ink) { }
+        protected void Reflex() { Flex(); }
+        // Lần chọn sáng tối kế tiếp áp dụng ngay, không chuyển dần từ màu cũ
+        protected void Untone() { toned = false; }
+
+        // Đổi hẳn cỡ tấm kính cùng cửa sổ, dùng khi cửa sổ đang ẩn
+        protected void Resize(double w, double h)
+        {
+            CardW = w * zoom; CardH = h * zoom; Root.Width = w; Root.Height = h; solid.Width = CardW; solid.Height = CardH;
+            Width = CardW + 2 * M; Height = CardH + 2 * M; if (glass) fx.Size = new Point4D(Width, Height, 0, 0);
+            View(); Push();
         }
 
         // ---------- Shader ----------
@@ -207,7 +221,7 @@ namespace SuperWidgets
             View(); Push();
         }
 
-        public virtual void Appear() { show.To(1); }
+        public void Appear() { show.To(1); }
         public void Leave(Action then)
         {
             if (Leaving) { if (then != null) Closed += delegate { then(); }; return; }

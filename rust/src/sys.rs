@@ -6,7 +6,7 @@ use windows::Win32::Media::Audio::{Endpoints::*, *};
 use windows::Win32::NetworkManagement::IpHelper::*;
 use windows::Win32::Storage::{EnhancedStorage::*, FileSystem::*};
 use windows::Win32::Globalization::*;
-use windows::Win32::System::{Com::*, Com::StructuredStorage::*, DataExchange::*, Memory::*, Threading::*};
+use windows::Win32::System::{Com::*, Com::StructuredStorage::*, DataExchange::*, Memory::*, Registry::*, Threading::*};
 use windows::Win32::UI::{Input::Ime::*, Input::KeyboardAndMouse::*, Shell::PropertiesSystem::*, Shell::*, WindowsAndMessaging::*};
 use windows::core::*;
 
@@ -101,7 +101,7 @@ fn value(s: &IPropertyStore, k: &PROPERTYKEY) -> String {
         })
     }
 }
-fn exe_of(pid: u32) -> String {
+pub fn exe_of(pid: u32) -> String {
     unsafe {
         let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return String::new() };
         let (mut b, mut n) = ([0u16; 1024], 1024);
@@ -122,6 +122,13 @@ pub fn name_of(w: &Win) -> String {
         return w.title.clone();
     }
     describe(&w.exe).filter(|s| !s.trim().is_empty()).unwrap_or_else(|| base.trim_end_matches(".exe").into())
+}
+/// Tên chương trình của một cửa sổ, kể cả cửa sổ ẩn.
+pub fn program(h: HWND) -> String {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+    let exe = exe_of(pid);
+    if exe.is_empty() { exe } else { name_of(&Win { exe, ..Default::default() }) }
 }
 fn describe(exe: &str) -> Option<String> {
     let f = wide(exe);
@@ -151,6 +158,7 @@ pub fn activate(h: isize) {
     }
 }
 pub fn minimize(h: isize) {
+    crate::shots::keep(h);
     unsafe { _ = ShowWindowAsync(hw(h), SW_MINIMIZE) }
 }
 pub fn close(h: isize) {
@@ -206,6 +214,49 @@ pub fn fills(h: HWND, s: RECT) -> bool {
         let r = bounds(h);
         r.left <= s.left && r.top <= s.top && r.right >= s.right && r.bottom >= s.bottom
     }
+}
+/// Cửa sổ này là game. Hỏi Windows: đang chiếm riêng màn hình, hoặc nằm trong danh sách game mà Game Bar đã nhận ra.
+pub fn game(h: HWND) -> bool {
+    use std::{cell::RefCell, time::{Duration, Instant}};
+    thread_local! { static LAST: RefCell<(isize, bool, Option<Instant>)> = const { RefCell::new((0, false, None)) }; }
+    if unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| s == QUNS_RUNNING_D3D_FULL_SCREEN) {
+        return true;
+    }
+    LAST.with_borrow_mut(|l| {
+        // Game mở lần đầu có thể vào danh sách chậm một chút, nên câu trả lời "không" chỉ dùng trong vài giây
+        if l.0 != h.0 as isize || (!l.1 && l.2.is_none_or(|t| t.elapsed() > Duration::from_secs(5))) {
+            let mut pid = 0;
+            unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+            let exe = exe_of(pid);
+            *l = (h.0 as isize, !exe.is_empty() && games().iter().any(|g| eq(g, &exe)), Some(Instant::now()));
+        }
+        l.1
+    })
+}
+fn games() -> Vec<String> {
+    let (mut l, mut root) = (vec![], HKEY::default());
+    unsafe {
+        if RegOpenKeyExW(HKEY_CURRENT_USER, w!("System\\GameConfigStore\\Children"), None, KEY_READ, &mut root).is_err() {
+            return l;
+        }
+        for i in 0.. {
+            let (mut name, mut n) = ([0u16; 128], 128);
+            if RegEnumKeyExW(root, i, Some(PWSTR(name.as_mut_ptr())), &mut n, None, None, None, None).is_err() {
+                break;
+            }
+            let (mut b, mut n) = ([0u16; 1024], 2048u32);
+            if RegGetValueW(root, PCWSTR(name.as_ptr()), w!("MatchedExeFullPath"), RRF_RT_REG_SZ, None, Some(b.as_mut_ptr() as _), Some(&mut n)).is_ok() {
+                l.push(narrow(&b));
+            }
+        }
+        let _ = RegCloseKey(root);
+    }
+    l
+}
+/// Đưa lên trước cả khi con chuột đang do app khác giữ (đang kéo thả): Windows chỉ cho app vừa có thao tác làm việc này.
+pub fn bring(h: isize) {
+    unsafe { SendInput(&[INPUT { r#type: INPUT_MOUSE, ..Default::default() }], size_of::<INPUT>() as i32) };
+    switch_to(h);
 }
 /// Khung nhìn thấy được của cửa sổ; cửa sổ đã đóng thì trả khung rỗng.
 pub fn bounds(h: HWND) -> RECT {
@@ -464,6 +515,61 @@ impl Volume {
                 if to > 0.0 {
                     let _ = v.SetMute(false, std::ptr::null());
                 }
+            }
+        }
+    }
+}
+/// Âm lượng của một app đang mở loa. Trình duyệt mở nhiều luồng tiếng cùng lúc, chỉnh thì chỉnh hết.
+pub struct Voice {
+    pub name: String,
+    parts: Vec<ISimpleAudioVolume>,
+}
+impl Voice {
+    /// App đang phát đứng trước, rồi theo tên.
+    pub fn all(most: usize) -> Vec<Voice> {
+        let mut l: Vec<(bool, String, Voice)> = vec![];
+        let _ = (|| -> Result<()> {
+            unsafe {
+                let e: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+                let s = e.GetDefaultAudioEndpoint(eRender, eMultimedia)?.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None)?.GetSessionEnumerator()?;
+                for i in 0..s.GetCount()? {
+                    let Ok(c) = s.GetSession(i).and_then(|c| c.cast::<IAudioSessionControl2>()) else { continue };
+                    let (state, pid) = (c.GetState().unwrap_or(AudioSessionStateExpired), c.GetProcessId().unwrap_or(0));
+                    if state == AudioSessionStateExpired || pid == 0 || c.IsSystemSoundsSession() == S_OK {
+                        continue;
+                    }
+                    let (exe, Ok(v)) = (exe_of(pid), c.cast::<ISimpleAudioVolume>()) else { continue };
+                    let on = state == AudioSessionStateActive;
+                    if exe.is_empty() || exe.to_lowercase().contains(r"\windows\systemapps\") {
+                        continue;
+                    }
+                    match l.iter_mut().find(|x| eq(&x.1, &exe)) {
+                        Some(x) => {
+                            x.0 |= on;
+                            x.2.parts.push(v);
+                        }
+                        None => {
+                            let name = name_of(&Win { exe: exe.clone(), ..Default::default() });
+                            l.push((on, exe, Voice { name, parts: vec![v] }));
+                        }
+                    }
+                }
+            }
+            Ok(())
+        })();
+        l.sort_by_key(|(on, _, v)| (!on, v.name.to_lowercase()));
+        l.truncate(most);
+        l.into_iter().map(|x| x.2).collect()
+    }
+    pub fn read(&self) -> Option<f32> {
+        let one = |v: &ISimpleAudioVolume| unsafe { Some(if v.GetMute().ok()?.as_bool() { 0.0 } else { v.GetMasterVolume().ok()? }) };
+        self.parts.iter().filter_map(one).reduce(f32::max)
+    }
+    pub fn set(&self, to: f32) {
+        for v in &self.parts {
+            unsafe {
+                let _ = v.SetMasterVolume(to.clamp(0.0, 1.0), std::ptr::null());
+                let _ = v.SetMute(to <= 0.0, std::ptr::null());
             }
         }
     }

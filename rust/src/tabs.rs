@@ -185,6 +185,7 @@ pub fn first(n: usize, current: bool, first: i32, moves: i32) -> usize {
 
 pub const HOT_START: usize = 0x5357;
 pub const HOT_TAB: usize = 0x5358; // và + 1 khi kèm Shift
+pub const HOT_CLIP: usize = 0x5367;
 static EAR: AtomicIsize = AtomicIsize::new(0);
 static WAITING: Mutex<VecDeque<Arc<Run>>> = Mutex::new(VecDeque::new());
 
@@ -193,24 +194,26 @@ struct Ears {
     alone: bool,
     start: u8, // phím chức năng ảo không bàn phím nào có, dùng để tự báo cho mình
     tab: u8,
+    clip: u8,
+    v: bool, // phím V của Win + V đang được giữ lại, không cho Windows thấy
 }
 thread_local! { static EARS: RefCell<Option<Ears>> = const { RefCell::new(None) }; }
 
 /// Bật tắt từng phím; gọi lại với lựa chọn cũ thì không làm gì.
 /// Đi vòng qua phím nóng để Windows cho phép app giành bàn phím và đổi cửa sổ đang dùng.
-pub fn listen(ear: HWND, start: bool, tab: bool) {
-    static NOW: Mutex<(bool, bool, Option<std::thread::JoinHandle<()>>)> = Mutex::new((false, false, None));
+pub fn listen(ear: HWND, start: bool, tab: bool, clip: bool) {
+    static NOW: Mutex<([bool; 3], Option<std::thread::JoinHandle<()>>)> = Mutex::new(([false; 3], None));
     let mut now = NOW.lock().unwrap();
-    if (now.0, now.1) == (start, tab) {
+    if now.0 == [start, tab, clip] {
         return;
     }
-    (now.0, now.1) = (start, tab);
-    if let Some(t) = now.2.take() {
+    now.0 = [start, tab, clip];
+    if let Some(t) = now.1.take() {
         // Luồng vừa mở chưa nhận được tin thì đợi nó một chút
         while !t.is_finished() && unsafe { PostThreadMessageW(GetThreadId(HANDLE(t.as_raw_handle())), WM_QUIT, WPARAM(0), LPARAM(0)) }.is_err() {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        [HOT_START, HOT_TAB, HOT_TAB + 1].into_iter().for_each(|id| unsafe { _ = UnregisterHotKey(Some(ear), id as i32) });
+        [HOT_START, HOT_TAB, HOT_TAB + 1, HOT_CLIP].into_iter().for_each(|id| unsafe { _ = UnregisterHotKey(Some(ear), id as i32) });
     }
     let hot = |id: usize, m: u32, k: u8| unsafe { RegisterHotKey(Some(ear), id as i32, HOT_KEY_MODIFIERS(0x4000 | m), k as u32).is_ok() };
     let free = [0x86u8, 0x84, 0x83, 0x82, 0x87];
@@ -227,13 +230,14 @@ pub fn listen(ear: HWND, start: bool, tab: bool) {
     } else {
         0
     };
-    if start == 0 && tab == 0 {
+    let clip = if clip { [0x7Du8, 0x7E, 0x7F].into_iter().find(|&k| hot(HOT_CLIP, 8, k)).unwrap_or(0) } else { 0 };
+    if start == 0 && tab == 0 && clip == 0 {
         return; // không giành được: để nguyên phím của Windows
     }
     EAR.store(ear.0 as isize, SeqCst);
-    now.2 = Some(std::thread::spawn(move || unsafe {
+    now.1 = Some(std::thread::spawn(move || unsafe {
         let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
-        EARS.set(Some(Ears { logic: Logic::default(), alone: false, start, tab }));
+        EARS.set(Some(Ears { logic: Logic::default(), alone: false, start, tab, clip, v: false }));
         let Ok(h) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), GetModuleHandleW(None).ok().map(|m| m.into()), 0) else { return };
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {}
@@ -254,7 +258,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     let k = unsafe { &*(l.0 as *const KBDLLHOOKSTRUCT) };
     let (vk, up, fake) = (k.vkCode, k.flags.contains(LLKHF_UP), k.flags.contains(LLKHF_INJECTED));
     // Giả phím ở dưới sẽ gọi lại chính hàm này, nên phải trả EARS trước khi giả
-    let (mut out, mut lone) = (None, 0);
+    let (mut out, mut lone, mut clip) = (None, 0, 0);
     let mut tab = 0;
     let eat = EARS.with(|e| {
         let Ok(mut e) = e.try_borrow_mut() else { return false };
@@ -271,6 +275,16 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 return true;
             }
         }
+        if !fake && e.clip != 0 && vk == 0x56 {
+            let win = [VK_LWIN, VK_RWIN].into_iter().any(sys::down) && ![VK_SHIFT, VK_CONTROL, VK_MENU].into_iter().any(sys::down);
+            if up {
+                return std::mem::take(&mut e.v);
+            } else if e.v || win {
+                clip = if e.v { 0 } else { e.clip }; // giữ phím thì chỉ tính một lần
+                e.v = true;
+                return true;
+            }
+        }
         let held = Held { alt: k.flags.contains(LLKHF_ALTDOWN), shift: sys::down(VK_SHIFT), other: [VK_CONTROL, VK_LWIN, VK_RWIN].into_iter().any(sys::down) };
         e.tab != 0 && e.logic.key(vk, up, held, unsafe { GetTickCount64() }, &mut out)
     });
@@ -279,6 +293,9 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         unsafe { _ = PostMessageW(Some(hw(EAR.load(SeqCst))), WM_LONE, WPARAM(0), LPARAM(0)) }; // phải tới trước phím nóng
         tap(lone);
         unsafe { keybd_event(vk as u8, 0, KEYEVENTF_KEYUP | KEYEVENTF_EXTENDEDKEY, 0) };
+    }
+    if clip != 0 {
+        tap(clip); // phím Windows còn đang giữ, nên đây là tổ hợp của riêng mình
     }
     match out {
         Some(Out::Begin(r)) => {
@@ -317,6 +334,7 @@ pub struct Switch {
     pub shown: bool,
     pub was: isize,
     pub leaving: bool,
+    pics: Vec<Option<(ID2D1Bitmap1, [f32; 2])>>,
 }
 impl Switch {
     pub fn new(mut p: Panel, run: Arc<Run>, wins: Vec<(Win, String)>, plan: Plan, current: bool, was: isize) -> Self {
@@ -325,7 +343,7 @@ impl Switch {
         let sel = first(plan.count, current, run.first, moves);
         let a = plan.at(sel);
         let n = plan.count;
-        Switch { p, run, wins: wins.into_iter().take(n).map(|(w, k)| (w, 0, k)).collect(), plan, sel, moves, rows: 0, x: Spring::new(a[0], 0.16, 0.92), y: Spring::new(a[1], 0.16, 0.92), lit: vec![Spring::new(0.0, 0.2, 1.0); n], shown: false, was, leaving: false }
+        Switch { p, run, wins: wins.into_iter().take(n).map(|(w, k)| (w, 0, k)).collect(), plan, sel, moves, rows: 0, x: Spring::new(a[0], 0.16, 0.92), y: Spring::new(a[1], 0.16, 0.92), lit: vec![Spring::new(0.0, 0.2, 1.0); n], shown: false, was, leaving: false, pics: vec![] }
     }
     /// Bấm Alt + Tab thật nhanh thì chuyển luôn, không chớp bảng ra.
     pub fn show(&mut self) {
@@ -335,6 +353,7 @@ impl Switch {
         for (w, t, _) in self.wins.iter_mut().filter(|(w, ..)| !sys::iconic(w.h)) {
             *t = thumb(self.p.view, w.h);
         }
+        self.p.dirty = true;
         self.thumbs();
     }
     pub fn sync(&mut self) -> Option<End> {
@@ -400,7 +419,14 @@ impl Switch {
         m
     }
     pub fn draw(&mut self, g: &Gfx, icons: &HashMap<String, Option<ID2D1Bitmap1>>) -> Result<()> {
-        let (plan, wins, lit, x, y) = (&self.plan, &self.wins, &self.lit, self.x.v, self.y.v);
+        // Cửa sổ đang thu nhỏ: ảnh chụp lúc nó còn mở
+        if self.pics.is_empty() {
+            self.pics = self.wins.iter().map(|(w, t, _)| {
+                let s = crate::shots::of(w.h).filter(|_| *t == 0)?;
+                Some((g.bitmap(&s.px, s.w, s.h)?, [s.w as f32, s.h as f32]))
+            }).collect();
+        }
+        let (plan, wins, pics, lit, x, y) = (&self.plan, &self.wins, &self.pics, &self.lit, self.x.v, self.y.v);
         let (w, h) = (plan.card_w, plan.card_h());
         self.p.draw(g, [EDGE, EDGE, plan.w(), plan.h()], 30.0, EDGE, |g, pal, o| {
             g.pill(x, y, w, h, 18.0, pal.fill, o);
@@ -415,7 +441,11 @@ impl Switch {
                 }
                 if *t == 0 {
                     g.pill(cx + 8.0, cy + TOP, w - 16.0, plan.pic_h, 12.0, pal.fill, o);
-                    if let Some(b) = icon {
+                    if let Some((b, z)) = &pics[i] {
+                        let f = ((w - 16.0) / z[0]).min(plan.pic_h / z[1]);
+                        let (pw, ph) = (z[0] * f, z[1] * f);
+                        g.image(b, cx + (w - pw) / 2.0, cy + TOP + (plan.pic_h - ph) / 2.0, pw, ph, o);
+                    } else if let Some(b) = icon {
                         g.image(b, cx + w / 2.0 - 22.0, cy + TOP + plan.pic_h / 2.0 - 22.0, 44.0, 44.0, o);
                     }
                 }

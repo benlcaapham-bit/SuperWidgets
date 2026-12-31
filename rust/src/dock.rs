@@ -1,5 +1,5 @@
 // Thanh dock kính, mỗi màn hình một thanh, cùng menu chuột phải và ảnh xem trước cửa sổ.
-use crate::{find::{self, Finder, Hunt, Wish}, dockcards::{self, Strip}, pet::{self, Moment, Pet}, bar::{self, Bars}, dialog::{Dialog, Said}, files::{self, FileAct}, gfx::*, glass::*, island::{Focus, Island}, launchpad::Pad, music::{self, ART, Cmd, News}, quick::{self, Quick, Shade}, settings::{self, Settings}, start::{self, Apps, Do, Start}, sys::{self, Icon, Pin, Volume, Win, hw}, tabs::{self, End, Plan, Run, Switch}, taskbar::{self, Charge}, widget::{Area, Ask, Env, Song, Widgets}};
+use crate::{notes::{self, Notes}, tray::{self, Press, Trays, Tuck}, clips::{self, Clips, Job}, shelf::{self, Shelf, What}, find::{self, Finder, Hunt, Wish}, dockcards::{self, Strip}, pet::{self, Moment, Pet}, bar::{self, Bars}, dialog::{Dialog, Said}, files::{self, FileAct}, gfx::*, glass::*, island::{Focus, Island}, launchpad::Pad, music::{self, ART, Cmd, News}, quick::{self, Quick, Shade}, settings::{self, Settings}, start::{self, Apps, Do, Start}, sys::{self, Icon, Pin, Volume, Win, hw}, tabs::{self, End, Plan, Run, Switch}, taskbar::{self, Charge}, widget::{Area, Ask, Env, Song, Widgets, within}};
 use std::{collections::{HashMap, HashSet}, sync::{Arc, atomic::Ordering::SeqCst, mpsc}, time::{Duration, Instant}};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::{Direct2D::ID2D1Bitmap1, Dwm::*, Gdi::*};
@@ -15,6 +15,8 @@ const ROOM: f32 = 84.0; // chỗ trống phía trên cho icon phóng to, nảy l
 const SIDE: f32 = 12.0;
 const START: f32 = 48.0;
 const RIGHT: f32 = 134.0;
+const MOUTH: f32 = 24.0; // nút mở khay nhỏ
+const SLOT: f32 = 28.0; // một icon khay
 const GAP: f32 = 8.0;
 pub const EDGE: f32 = 36.0;
 pub const WM_ICON: u32 = WM_APP + 1;
@@ -165,6 +167,7 @@ impl Panel {
 }
 impl Drop for Panel {
     fn drop(&mut self) {
+        files::no_drops(self.input);
         unsafe {
             let _ = DestroyWindow(self.input);
             let _ = DestroyWindow(self.view);
@@ -223,6 +226,7 @@ struct Cell {
     dot: Spring,
     jump: Spring,
     hops: u8,
+    alert: Spring,
     on: bool,
     gone: bool,
     home: f32,
@@ -264,6 +268,30 @@ pub struct Dock {
     extra: f32,
     over_card: Option<usize>,
     pressed_card: bool,
+    carry: Option<Carry>,
+    knob: Option<(f32, f32, bool)>, // kéo ngang nút loa: chỗ bắt đầu, âm lượng lúc đó, đã kéo chưa
+    trays: Vec<tray::Icon>, // icon khay nằm sẵn trên dock
+    tray_w: f32,            // phần dock dành cho chúng, kể cả nút mở khay nhỏ đứng đầu
+    over_tray: Option<usize>, // 0 là nút mở khay nhỏ, rồi tới các icon
+    pressed_tray: Option<usize>,
+    lip: bool, // dock đang ẩn, chìa ra một mép mỏng để đón thứ đang được kéo
+}
+/// Hình của các icon khay, kèm lần đổi hình cuối.
+pub type TrayPics = HashMap<u64, (u32, Option<ID2D1Bitmap1>)>;
+/// Icon đang được kéo để đổi chỗ.
+#[derive(Clone, Copy)]
+struct Carry {
+    id: u32,
+    from: f32,
+    grab: f32, // con trỏ cách mép trái icon bao nhiêu
+    x: f32,
+    on: bool,
+}
+/// Thứ đang được kéo từ app khác, dừng ở đâu và từ lúc nào.
+#[derive(Clone, Copy, PartialEq)]
+enum Stop {
+    Icon(usize, u32),
+    Shot(usize),
 }
 
 pub enum Act {
@@ -298,6 +326,8 @@ pub enum Act {
     Quitting,        // danh sách app để buộc thoát
     Quit(Vec<isize>),
     Sure(String, &'static str, &'static str, Box<Act>), // hỏi lại: tiêu đề, giải thích, nút, việc sẽ làm
+    WipeClips,
+    Shelf(What),
     Panel,   // bảng cài đặt
     Peek,    // hiện taskbar gốc một lúc
     Notices,
@@ -310,7 +340,7 @@ enum Place {
 }
 enum Kind {
     Menu(Vec<(String, Act)>),
-    Preview { of: u32, wins: Vec<(Win, isize)>, fit: usize, icon: String },
+    Preview { of: u32, wins: Vec<(Win, isize)>, pics: Vec<Option<(ID2D1Bitmap1, [f32; 2])>>, fit: usize, icon: String },
 }
 struct Popup {
     p: Panel,
@@ -348,6 +378,17 @@ pub struct App {
     lost: Option<Instant>, // bảng cài đặt hoặc khay vừa đóng: cú bấm đã làm nó đóng không mở lại nó
     ticks: u32,
     pub pull: Option<(isize, String)>, // file đang chờ được kéo ra
+    hauled: Option<(Stop, Instant, bool)>, // thứ đang được kéo từ app khác, và đã gọi cửa sổ lên chưa
+    hauling: Option<Instant>,
+    shelf: Option<Shelf>,
+    notes: Option<Notes>,
+    noted: Option<HashSet<u32>>, // thông báo đã thấy; None là chưa đọc lần nào nên chưa biết cái nào mới
+    alerts: HashMap<u32, bool>,  // icon có chấm đỏ, và chấm đó là do thông báo hay do cửa sổ nháy
+    trays: Option<Trays>,
+    tray_pics: TrayPics,
+    tuck: Option<Tuck>,
+    tray_last: Option<(u64, Instant)>, // cú bấm trước, để nhận ra bấm đúp
+    clips: Option<Clips>, // lịch sử sao chép; tắt thì không giữ lại gì trong bộ nhớ
     popup: Option<Popup>,
     start: Option<Start>,
     finder: Option<Finder>,
@@ -431,7 +472,7 @@ impl Dock {
             floor,
             kept: false,
             cells: vec![],
-            buttons: [hint(SIDE, START, "Start"), hint(0.0, 32.0, "Cài đặt nhanh"), hint(32.0, 34.0, "Âm lượng: cuộn để chỉnh, bấm để mở khay"), hint(68.0, 66.0, "Trung tâm thông báo")],
+            buttons: [hint(SIDE, START, "Start"), hint(0.0, 32.0, "Cài đặt nhanh"), hint(32.0, 34.0, "Âm lượng: kéo ngang hoặc cuộn để chỉnh"), hint(68.0, 66.0, "Trung tâm thông báo")],
             width: Spring::new(600.0, 0.34, 0.9),
             slide: Spring::new(H + 40.0, 0.4, 0.9),
             bubble: Spring::new(0.0, 0.26, 0.85),
@@ -454,8 +495,16 @@ impl Dock {
             extra: 0.0,
             over_card: None,
             pressed_card: false,
+            carry: None,
+            knob: None,
+            trays: vec![],
+            tray_w: 0.0,
+            over_tray: None,
+            pressed_tray: None,
+            lip: false,
         };
         d.p.show.jump(1.0);
+        crate::drops::accept(d.p.input);
         Ok(d)
     }
     /// Cửa sổ vẽ chạm mép dưới màn hình; dock trượt bên trong nó nên không lấn sang màn hình bên dưới.
@@ -494,7 +543,14 @@ impl Dock {
     }
     /// Mép trái của thẻ đầu tiên.
     fn cards_x(&self) -> f32 {
-        self.width.v - SIDE - RIGHT - 8.0 - self.extra
+        self.width.v - SIDE - RIGHT - self.tray_w - 8.0 - self.extra
+    }
+    fn tray_x(&self, i: usize) -> f32 {
+        self.width.v - SIDE - RIGHT - self.tray_w + if i == 0 { 0.0 } else { MOUTH + SLOT * (i - 1) as f32 }
+    }
+    fn tray_at(&self, x: f32) -> Option<usize> {
+        let end = self.tray_x(0) + self.tray_w - 4.0;
+        (self.tray_w > 0.0 && x < end).then(|| (0..=self.trays.len()).rev().find(|&i| x >= self.tray_x(i))).flatten()
     }
     fn arrange(&mut self, response: f32) {
         let live = self.cells.iter().filter(|c| !c.gone).count();
@@ -511,8 +567,11 @@ impl Dock {
                 c.x.response = if calm { response } else { 0.16 };
                 c.x.go(to);
             }
+            if let Some(k) = self.carry.filter(|k| k.on && k.id == c.id) {
+                c.x.jump(k.x - k.grab);
+            }
         }
-        let full = Self::x0() + live as f32 * CELL + 14.0 + RIGHT + SIDE + 6.0;
+        let full = Self::x0() + live as f32 * CELL + 14.0 + RIGHT + self.tray_w + SIDE + 6.0;
         // Dock phải nằm gọn trong màn hình: thiếu chỗ thì bớt thẻ từ cuối
         (self.fits, self.extra) = dockcards::fit(&self.cards, (self.screen.right - self.screen.left) as f32 / self.p.scale - 24.0 - full);
         let full = full + self.extra;
@@ -538,7 +597,7 @@ impl Dock {
             m |= b.hover.step(dt) | b.press.step(dt);
         }
         for c in &mut self.cells {
-            for s in [&mut c.x, &mut c.size, &mut c.show, &mut c.dot, &mut c.jump] {
+            for s in [&mut c.x, &mut c.size, &mut c.show, &mut c.dot, &mut c.jump, &mut c.alert] {
                 m |= s.step(dt);
             }
             if c.hops > 0 && !c.jump.moving() {
@@ -551,12 +610,14 @@ impl Dock {
         self.p.dirty |= m;
         m
     }
-    fn draw(&mut self, g: &Gfx, icons: &HashMap<String, Option<ID2D1Bitmap1>>, vol: usize, net: u8, clock: &(String, String), strip: &Strip, song: &Song, pet: Option<&Pet>) -> Result<()> {
+    fn draw(&mut self, g: &Gfx, icons: &HashMap<String, Option<ID2D1Bitmap1>>, vol: usize, net: u8, clock: &(String, String), strip: &Strip, song: &Song, pet: Option<&Pet>, pics: &TrayPics) -> Result<()> {
         let card = self.card();
-        let rx = card[2] - SIDE - RIGHT;
+        let rx = card[2] - SIDE - RIGHT - self.tray_w;
+        let spots: Vec<f32> = if self.tray_w > 0.0 { (0..=self.trays.len()).map(|i| self.tray_x(i)).collect() } else { vec![] };
+        let (trays, over_tray, pressed_tray) = (&self.trays, self.over_tray, self.pressed_tray);
         let xs: [f32; 4] = std::array::from_fn(|i| self.button_x(i));
         let (from, fits) = (self.cards_x(), self.fits);
-        let (cells, buttons, pressed) = (&self.cells, &self.buttons, self.pressed);
+        let (cells, buttons, pressed, held) = (&self.cells, &self.buttons, self.pressed, self.carry.filter(|k| k.on).map(|k| k.id));
         let (label, lw, lx, lo) = (&self.label, self.label_w, self.bubble_x.v, self.bubble.v);
         self.p.draw(g, card, 24.0, EDGE + 6.0, |g, pal, _| {
             for (i, b) in buttons.iter().enumerate() {
@@ -572,26 +633,44 @@ impl Dock {
                         g.icon(WAVES[vol], xs[2] + 8.5, 22.0, pal.text, 1.0, 1.6);
                     }
                     _ => {
-                        g.text(&clock.0, 15.0, true, true, [xs[3], 10.0, b.w, 22.0], pal.text, 1.0);
+                        let size = if clock.0.len() > 5 { 13.0 } else { 15.0 };
+                        g.text(&clock.0, size, true, true, [xs[3] - 4.0, 10.0, b.w + 8.0, 22.0], pal.text, 1.0);
                         g.text(&clock.1, 11.0, false, true, [xs[3], 31.0, b.w, 16.0], pal.dim, 1.0);
                     }
                 }
             }
             g.shift(card[0], card[1], 1.0, 0.0, 0.0);
             g.pill(rx - 10.0, 14.0, 1.0, 32.0, 0.0, pal.track, 1.0);
+            for (i, &x) in spots.iter().enumerate() {
+                let w = if i == 0 { MOUTH - 2.0 } else { SLOT - 2.0 };
+                g.pill(x, 14.0, w, 32.0, 10.0, pal.fill, if over_tray == Some(i) { 1.0 } else { 0.0 });
+                if i == 0 {
+                    g.icon("M0,5 L5,0 L10,5", x + 6.0, 27.0, pal.dim, 1.0, 1.8);
+                } else if let Some((_, Some(b))) = pics.get(&trays[i - 1].id) {
+                    let s = if pressed_tray == Some(i) { 15.0 } else { 18.0 };
+                    g.image(b, x + (w - s) / 2.0, 30.0 - s / 2.0, s, s, 1.0);
+                }
+            }
             if fits > 0 {
                 g.nest(from, 0.0, 1.0, 0.0, 0.0, |g| strip.draw(g, pal, song, fits));
             }
             if let Some(p) = pet {
                 p.sit(g, card[2]);
             }
-            for c in cells {
+            // Icon đang cầm vẽ sau cùng để nằm trên các icon khác
+            for c in cells.iter().filter(|c| held != Some(c.id)).chain(cells.iter().filter(|c| held == Some(c.id))) {
                 let o = c.show.v.clamp(0.0, 1.0);
                 g.pill(c.x.v + (CELL - c.dot.v) / 2.0, H - 9.0, c.dot.v, 4.0, 2.0, if c.on { pal.accent } else { pal.dim }, o);
                 if let Some(Some(b)) = icons.get(&c.key) {
                     let s = ICON * c.size.v * (0.4 + 0.6 * c.show.v) * if pressed == Some(c.id) { 0.88 } else { 1.0 };
                     let bottom = (H - 4.0 + ICON) / 2.0 + c.jump.v.min(0.0);
                     g.image(b, c.x.v + (CELL - s) / 2.0, bottom - s, s, s, o);
+                    let r = 11.0 * c.alert.v.max(0.0);
+                    if r > 0.5 {
+                        let (x, y) = (c.x.v + (CELL + s) / 2.0 - 4.0, bottom - s + 4.0);
+                        g.pill(x - r / 2.0 - 1.5, y - r / 2.0 - 1.5, r + 3.0, r + 3.0, r / 2.0 + 1.5, rgba(255, 255, 255, 255), o);
+                        g.pill(x - r / 2.0, y - r / 2.0, r, r, r / 2.0, rgba(255, 59, 48, 255), o);
+                    }
                 }
             }
             if lo > 0.01 {
@@ -624,7 +703,7 @@ impl App {
         });
         let (cmds, _) = mpsc::channel();
         let (_, news) = mpsc::channel();
-        let mut a = App { g: Gfx::new()?, docks: vec![], island: None, widgets: Widgets::new(ear, demo.is_some()), song: Song::default(), strip: Strip::default(), pet: None, cmds, news, listening: false, dialog: None, charge: Charge::new(ear), settings: None, quick: None, shade: Shade::default(), lost: None, ticks: 0, pull: None, popup: None, start: None, finder: None, hunt: None, bars: None, pad: None, tabs: None, lone: None, order: vec![], apps: Apps::default(), apps_in, apps_out, items: vec![], next: 1, windows: Default::default(), icons: HashMap::new(), want, ready, volume: Volume::new(), vol: 0, net: 2, clock: Default::default(), front: 0, poke: None, beat: Instant::now(), beats: 0, beats_all: 0, ear, trimmed: false, scene: 99, sample: demo.is_some(), soak: None, demo, quit: false };
+        let mut a = App { g: Gfx::new()?, docks: vec![], island: None, widgets: Widgets::new(ear, demo.is_some()), song: Song::default(), strip: Strip::default(), pet: None, cmds, news, listening: false, dialog: None, charge: Charge::new(ear), settings: None, quick: None, shade: Shade::default(), lost: None, ticks: 0, pull: None, hauled: None, hauling: None, shelf: None, notes: None, noted: None, alerts: HashMap::new(), trays: None, tray_pics: HashMap::new(), tuck: None, tray_last: None, clips: None, popup: None, start: None, finder: None, hunt: None, bars: None, pad: None, tabs: None, lone: None, order: vec![], apps: Apps::default(), apps_in, apps_out, items: vec![], next: 1, windows: Default::default(), icons: HashMap::new(), want, ready, volume: Volume::new(), vol: 0, net: 2, clock: Default::default(), front: 0, poke: None, beat: Instant::now(), beats: 0, beats_all: 0, ear, trimmed: false, scene: 99, sample: demo.is_some(), soak: None, demo, quit: false };
         a.items = sys::load_pins().into_iter().map(|p| a.item(p, true)).collect();
         a.rebuild()?;
         a.fetch_apps();
@@ -636,7 +715,7 @@ impl App {
     }
     pub fn rebuild(&mut self) -> Result<()> {
         (self.popup, self.start, self.finder, self.tabs, self.island, self.dialog, self.pet) = (None, None, None, None, None, None, None);
-        (self.bars, self.pad) = (None, None);
+        (self.bars, self.pad, self.shelf, self.tuck) = (None, None, None, None);
         (self.settings, self.quick) = (None, None);
         self.raise_docks()?;
         self.check_island();
@@ -656,6 +735,7 @@ impl App {
         }
         self.icons.clear();
         self.sync();
+        self.take_trays();
         self.pulse();
         Ok(())
     }
@@ -890,6 +970,9 @@ impl App {
         }
         let used: HashSet<&str> = self.items.iter().map(|i| i.key()).collect();
         self.icons.retain(|k, _| used.contains(k.as_str()) || k.starts_with("shell:") || self.finder.as_ref().is_some_and(|f| f.uses(k)) || self.docks.iter().any(|d| d.cells.iter().any(|c| c.key == *k)));
+        // App đang ở trước thì coi như đã xem
+        let front = self.items.iter().find(|i| i.wins.iter().any(|w| w.h == self.front)).map(|i| i.id);
+        self.alerts.retain(|id, _| Some(*id) != front && self.items.iter().any(|i| i.id == *id));
         for d in &mut self.docks {
             let w = self.strip.widths();
             d.laid &= w == d.cards; // thêm bớt thẻ thì xếp lại ngay, không để thẻ đè lên icon đang trượt
@@ -899,7 +982,7 @@ impl App {
                 let mut c = match old.iter().position(|c| c.id == i.id) {
                     Some(n) => old.remove(n),
                     None => {
-                        let mut c = Cell { id: i.id, key: i.key().into(), x: Spring::new(-1.0, 0.34, 0.9), size: Spring::new(1.0, 0.14, 1.0), show: Spring::new(1.0, 0.36, 0.72), dot: Spring::new(0.0, 0.3, 0.75), jump: Spring::new(0.0, 0.42, 0.45), hops: 0, on: false, gone: false, home: 0.0 };
+                        let mut c = Cell { id: i.id, key: i.key().into(), x: Spring::new(-1.0, 0.34, 0.9), size: Spring::new(1.0, 0.14, 1.0), show: Spring::new(1.0, 0.36, 0.72), dot: Spring::new(0.0, 0.3, 0.75), jump: Spring::new(0.0, 0.42, 0.45), hops: 0, alert: Spring::new(0.0, 0.3, 0.6), on: false, gone: false, home: 0.0 };
                         if d.laid {
                             c.show.jump(0.0);
                             c.show.go(1.0);
@@ -907,6 +990,7 @@ impl App {
                         c
                     }
                 };
+                c.alert.go(self.alerts.contains_key(&i.id) as u8 as f32);
                 c.on = i.wins.iter().any(|w| w.h == self.front);
                 c.dot.go(match i.wins.len() {
                     0 => 0.0,
@@ -945,6 +1029,7 @@ impl App {
                 let kept = d.kept;
                 d.keep(false);
                 d.p = p;
+                crate::drops::accept(d.p.input);
                 d.keep(kept);
                 if d.shown {
                     d.p.visible(true);
@@ -968,6 +1053,41 @@ impl App {
     pub fn flash(&mut self, h: isize) {
         if h != self.front && let Some(id) = self.items.iter().find(|i| i.wins.iter().any(|w| w.h == h)).map(|i| i.id) {
             self.hop(id, 3);
+            if self.notes.is_some() {
+                self.alert(id, false);
+            }
+        }
+    }
+    fn alert(&mut self, id: u32, note: bool) {
+        self.alerts.entry(id).or_insert(note);
+        self.show_alerts();
+    }
+    fn show_alerts(&mut self) {
+        for d in &mut self.docks {
+            d.cells.iter_mut().for_each(|c| c.alert.go(self.alerts.contains_key(&c.id) as u8 as f32));
+            d.p.dirty = true;
+        }
+    }
+    /// Icon trên dock của app đã gửi thông báo này.
+    fn sender(&self, n: &notes::Note) -> Option<u32> {
+        let aumid = |a: &str| !a.is_empty() && sys::eq(a, &n.aumid);
+        let by_id = self.items.iter().find(|i| aumid(&i.pin.aumid) || i.wins.iter().any(|w| aumid(&w.aumid)));
+        by_id.or_else(|| self.items.iter().find(|i| !n.app.is_empty() && sys::eq(&i.pin.name, &n.app))).map(|i| i.id)
+    }
+    pub fn take_notes(&mut self) {
+        let Some(l) = self.notes.as_ref().and_then(|n| n.list()) else { return };
+        let front = self.items.iter().find(|i| i.wins.iter().any(|w| w.h == self.front)).map(|i| i.id);
+        let now: HashSet<u32> = l.iter().map(|n| n.id).collect();
+        if let Some(old) = self.noted.replace(now) {
+            let new: Vec<u32> = l.iter().filter(|n| !old.contains(&n.id)).filter_map(|n| self.sender(n)).filter(|i| Some(*i) != front).collect();
+            new.into_iter().for_each(|i| self.alert(i, true));
+        }
+        // Đã đọc hoặc xoá ở chỗ khác
+        let left: HashSet<u32> = l.iter().filter_map(|n| self.sender(n)).collect();
+        self.alerts.retain(|id, note| !*note || left.contains(id));
+        self.show_alerts();
+        if self.shelf.as_ref().is_some_and(|s| s.what == What::Notes) {
+            self.fill_shelf(false);
         }
     }
     pub fn poke(&mut self) {
@@ -998,7 +1118,7 @@ impl App {
         if d.shown == show {
             return;
         }
-        d.shown = show;
+        (d.shown, d.lip) = (show, false);
         d.slide.damping = if show { 0.82 } else { 1.0 };
         if !show {
             d.slide.go(H + 40.0);
@@ -1027,8 +1147,7 @@ impl App {
     }
     /// Giờ, loa, mạng: chỉ đọc khi có dock đang hiện.
     fn pulse(&mut self) {
-        let t = unsafe { GetLocalTime() };
-        let clock = (format!("{:02}:{:02}", t.wHour, t.wMinute), format!("{:02}/{:02}", t.wDay, t.wMonth));
+        let clock = self.time();
         if self.beats % 5 == 0 {
             self.net = sys::network();
             self.volume.forget();
@@ -1042,6 +1161,12 @@ impl App {
         }
     }
 
+    fn time(&self) -> (String, String) {
+        let t = unsafe { GetLocalTime() };
+        let s = if self.widgets.cfg.on("dock.seconds", false) { format!(":{:02}", t.wSecond) } else { String::new() };
+        (format!("{:02}:{:02}{s}", t.wHour, t.wMinute), format!("{:02}/{:02}", t.wDay, t.wMonth))
+    }
+
     /// Nhịp 40 ms: canh mép dưới màn hình và những việc hẹn giờ.
     pub fn tick(&mut self) {
         let now = Instant::now();
@@ -1052,20 +1177,24 @@ impl App {
         for n in 0..self.docks.len() {
             let s = self.docks[n].screen;
             // Đang xem phim, chơi game toàn màn hình thì dock luôn hiện cũng cất đi
-            if !on || self.charge.peeking() || (!auto && !sys::shellish(front) && sys::fills(front, s)) {
+            if !on || self.charge.peeking() {
                 self.reveal(n, false);
                 continue;
-            } else if !auto {
+            }
+            // Có gì phủ kín màn hình thì dock luôn hiện cũng cất đi, và hiện lại như dock tự ẩn
+            let auto = auto || (!sys::shellish(front) && sys::fills(front, s));
+            if !auto {
                 self.reveal(n, true);
             }
-            let sheet = self.settings.as_ref().is_some_and(|q| !q.leaving && q.n == n) || self.quick.as_ref().is_some_and(|q| !q.leaving && q.n == n);
+            let sheet = self.settings.as_ref().is_some_and(|q| !q.leaving && q.n == n) || self.quick.as_ref().is_some_and(|q| !q.leaving && q.n == n) || self.tuck.as_ref().is_some_and(|t| !t.leaving && t.n == n);
             let d = &mut self.docks[n];
             let edge = p.y >= s.bottom - 2 && p.y < s.bottom && p.x >= s.left && p.x < s.right;
             let open = self.popup.as_ref().is_some_and(|q| !q.leaving && q.dock == n) || self.start.as_ref().is_some_and(|q| !q.leaving && q.dock == n);
             if d.shown {
                 let mut r = d.rect();
                 (r.left, r.top, r.right, r.bottom) = (r.left - 10, r.top - 10, r.right + 10, s.bottom);
-                if edge || open || sheet || !auto || self.soak.is_some() || sys::inside(r, p) || (n == 0 && self.pet.as_ref().is_some_and(|q| q.over(p))) || self.demo.is_some() {
+                let held = d.carry.is_some() || d.knob.is_some() || self.hauling.is_some();
+                if edge || open || sheet || held || !auto || self.soak.is_some() || sys::inside(r, p) || (n == 0 && self.pet.as_ref().is_some_and(|q| q.over(p))) || self.demo.is_some() {
                     d.used = now;
                 }
                 if d.rest.is_some_and(|t| now >= t) {
@@ -1079,16 +1208,34 @@ impl App {
             } else if (edge && ![VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].into_iter().any(sys::down)) || self.demo.is_some() {
                 // Đang toàn màn hình thì phải giữ một nhịp để không bật nhầm
                 let since = *d.edge.get_or_insert(now);
-                if now - since >= Duration::from_millis(400) || sys::shellish(front) || !sys::fills(front, s) {
+                let free = sys::shellish(front) || !sys::fills(front, s);
+                if free || (now - since >= Duration::from_millis(400) && !sys::game(front)) {
                     (d.edge, d.used) = (None, now);
                     self.reveal(n, true);
                 }
             } else {
                 d.edge = None;
+                // Đang giữ chuột ở mép dưới: có thể là kéo một file. Chìa ra một mép mỏng, chỉ kéo thả của Windows mới chạm vào nó
+                let lip = p.y >= s.bottom - 4 && p.y < s.bottom && p.x >= s.left && p.x < s.right && sys::down(VK_LBUTTON) && !self.sample;
+                if lip != d.lip && !d.slide.moving() {
+                    d.lip = lip;
+                    d.p.catch(lip.then_some(RECT { top: s.bottom - 4, ..s }));
+                }
             }
         }
         if self.poke.is_some_and(|t| now >= t) {
             self.sync();
+        }
+        self.haul_on(now);
+        if self.ticks % 3 == 0 && self.widgets.cfg.on("dock.seconds", false) && self.docks.iter().any(|d| d.shown) {
+            let t = self.time();
+            if t != self.clock {
+                self.clock = t;
+                self.docks.iter_mut().for_each(|d| d.p.dirty = true);
+            }
+        }
+        if self.ticks % 100 == 0 {
+            crate::shots::tidy();
         }
         if now - self.beat >= Duration::from_secs(1) {
             self.beat = now;
@@ -1158,6 +1305,9 @@ impl App {
         if let Some(s) = self.start.as_mut().filter(|s| !s.leaving) {
             s.pulse();
         }
+        if let Some(s) = self.shelf.as_mut().filter(|s| !s.leaving) {
+            s.pulse();
+        }
         if let Some(f) = self.finder.as_mut().filter(|f| !f.leaving) {
             f.pulse(self.hunt.as_ref());
         }
@@ -1215,6 +1365,25 @@ impl App {
             2 => self.close_settings(),
             3 => self.toggle_quick(0),
             5 => self.close_quick(None),
+            _ => {}
+        }
+        self.lost = None; // cảnh trước vừa đóng một bảng khác
+        match n % 9 {
+            4 => self.toggle_shelf(What::Clips, None),
+            6 => self.toggle_shelf(What::Notes, Some(0)),
+            8 => self.act_shelf(shelf::Wish::Close),
+            _ => {}
+        }
+        self.lost = None;
+        match n % 7 {
+            1 => {
+                self.take_trays();
+                if let Some(id) = self.items.get(1).map(|i| i.id) {
+                    self.alert(id, false);
+                }
+            }
+            2 => self.toggle_tuck(0),
+            4 => self.close_tuck(),
             _ => {}
         }
     }
@@ -1278,7 +1447,7 @@ impl App {
                     d.p.visible(false);
                 }
             } else if d.p.dirty {
-                d.draw(&self.g, &self.icons, self.vol, self.net, &self.clock, &self.strip, &self.song, self.pet.as_ref().filter(|_| n == 0))?;
+                d.draw(&self.g, &self.icons, self.vol, self.net, &self.clock, &self.strip, &self.song, self.pet.as_ref().filter(|_| n == 0), &self.tray_pics)?;
             }
         }
         if let Some(q) = &mut self.popup {
@@ -1340,6 +1509,27 @@ impl App {
                 f.draw(&self.g, &self.icons)?;
             }
         }
+        if let Some(t) = &mut self.tuck {
+            let m = t.p.step(dt);
+            busy |= m;
+            t.p.dirty |= m;
+            if t.leaving && !t.p.show.moving() {
+                self.tuck = None;
+            } else if t.p.dirty {
+                t.draw(&self.g, &self.tray_pics)?;
+            }
+        }
+        if let Some(s) = &mut self.shelf {
+            busy |= s.step(dt);
+            if s.leaving && !s.p.show.moving() {
+                self.shelf = None;
+            } else if s.p.dirty {
+                if let Some(c) = self.clips.as_ref().filter(|_| s.what == What::Clips) {
+                    s.wants().into_iter().for_each(|i| c.send(Job::Thumb(i)));
+                }
+                s.draw(&self.g, &self.icons)?;
+            }
+        }
         if let Some(p) = &mut self.pad {
             busy |= p.step(dt);
             if p.leaving && !p.p.show.moving() {
@@ -1356,7 +1546,7 @@ impl App {
                 t.draw(&self.g, &self.icons)?;
             }
         }
-        if !busy && !self.trimmed && self.popup.is_none() && self.start.is_none() && self.finder.is_none() && self.pad.is_none() && self.tabs.is_none() && self.settings.is_none() && self.quick.is_none() && self.docks.iter().all(|d| !d.shown) {
+        if !busy && !self.trimmed && self.popup.is_none() && self.start.is_none() && self.finder.is_none() && self.pad.is_none() && self.tabs.is_none() && self.settings.is_none() && self.quick.is_none() && self.shelf.is_none() && self.tuck.is_none() && self.docks.iter().all(|d| !d.shown) {
             self.g.trim();
             self.trimmed = true;
         }
@@ -1392,7 +1582,9 @@ impl App {
         self.strip.point(at.map(|(x, y)| [x - d.cards_x(), y]));
         let card = at.and_then(|(x, _)| self.strip.at(x - d.cards_x(), d.fits));
         let was = std::mem::replace(&mut d.over_card, card.map(|c| c.0));
-        if (cell, button, d.over_card) == (d.over, d.over_button, was) {
+        let spot = at.and_then(|(x, _)| d.tray_at(x));
+        let was_spot = std::mem::replace(&mut d.over_tray, spot);
+        if (cell, button, d.over_card, spot) == (d.over, d.over_button, was, was_spot) {
             return;
         }
         (d.over, d.over_button, d.rest) = (cell, button, None);
@@ -1413,11 +1605,158 @@ impl App {
             let x = d.button_x(b) + d.buttons[b].w / 2.0;
             let s = d.buttons[b].hint;
             d.say(&self.g, s, x);
+        } else if let Some(i) = spot {
+            let x = d.tray_x(i) + if i == 0 { MOUTH } else { SLOT } / 2.0 - 1.0;
+            let s = if i == 0 { "Icon khay: kéo ra hoặc vào để chọn".into() } else { let t = &d.trays[i - 1]; if t.tip.trim().is_empty() { t.key.clone() } else { t.tip.split_whitespace().collect::<Vec<_>>().join(" ") } };
+            d.say(&self.g, &s, x);
         } else if let Some((_, kind, mid)) = card {
             let x = d.cards_x() + mid;
             d.say(&self.g, &self.strip.hint(kind, &self.song), x);
         } else {
             d.bubble.go(0.0);
+        }
+    }
+    /// Đang kéo một icon hoặc nút loa trên dock. Trả true nếu đã lo cú rê này.
+    fn slide_on(&mut self, n: usize, x: f32) -> bool {
+        let d = &mut self.docks[n];
+        if let Some((from, was, on)) = &mut d.knob {
+            *on |= (x - *from).abs() > 5.0;
+            if *on {
+                let to = (*was + (x - *from) / 160.0).clamp(0.0, 1.0);
+                self.loud(n, to);
+                return true;
+            }
+        }
+        let Some(k) = &mut self.docks[n].carry else { return false };
+        (k.x, k.on) = (x, k.on || (x - k.from).abs() > 8.0);
+        if !k.on {
+            return false;
+        }
+        let id = k.id;
+        self.dismiss();
+        // Danh sách app và các ô chưa tắt trên dock luôn cùng thứ tự
+        let slot = (((x - Dock::x0()) / CELL).max(0.0) as usize).min(self.items.len().saturating_sub(1));
+        if let Some(now) = self.items.iter().position(|i| i.id == id) && now != slot {
+            let i = self.items.remove(now);
+            self.items.insert(slot, i);
+            let rank: HashMap<u32, usize> = self.items.iter().enumerate().map(|(n, i)| (i.id, n)).collect();
+            for (m, d) in self.docks.iter_mut().enumerate().filter(|(_, d)| !d.cells.is_empty()) {
+                d.cells.sort_by_key(|c| rank.get(&c.id).copied().unwrap_or(usize::MAX));
+                if m != n {
+                    d.arrange(0.3);
+                }
+            }
+        }
+        let d = &mut self.docks[n];
+        (d.mouse, d.over, d.rest) = (Some((x, H / 2.0)), None, None);
+        d.bubble.go(0.0);
+        d.arrange(0.24);
+        true
+    }
+    /// Thả icon hoặc nút loa. Trả true nếu vừa kéo thật, khi đó không tính là một cú bấm.
+    fn slide_end(&mut self, n: usize) -> bool {
+        let d = &mut self.docks[n];
+        let (knob, carry) = (d.knob.take(), d.carry.take());
+        if carry.is_some_and(|k| k.on) {
+            d.arrange(0.3);
+            if !self.sample {
+                self.pins_changed();
+            }
+            return true;
+        }
+        knob.is_some_and(|k| k.2)
+    }
+    /// Đặt âm lượng và nói ra trên nút loa.
+    fn loud(&mut self, n: usize, to: f32) {
+        self.volume.set(to);
+        self.vol = level(Some((to, to <= 0.0)));
+        let d = &mut self.docks[n];
+        let x = d.button_x(2) + 17.0;
+        d.say(&self.g, &format!("Âm lượng {}", (to * 100.0).round()), x);
+        d.p.dirty = true;
+    }
+
+    // ---------- Kéo từ app khác qua dock ----------
+
+    fn stop_at(&self, win: isize, p: POINT) -> Option<Stop> {
+        let near = |h: &Panel, r: RECT| ((p.x - r.left) as f32 / h.scale, (p.y - r.top) as f32 / h.scale);
+        if let Some(q) = self.popup.as_ref().filter(|q| !q.leaving && q.p.input.0 as isize == win) {
+            let (x, y) = near(&q.p, q.rect());
+            return (0..q.lit.len()).find(|&i| within(q.cell(i), [x, y])).map(Stop::Shot);
+        }
+        let n = self.docks.iter().position(|d| d.p.input.0 as isize == win)?;
+        let d = &self.docks[n];
+        Self::cell_at(d, near(&d.p, d.rect()).0).map(|id| Stop::Icon(n, id))
+    }
+    /// App mở được file thả lên icon của nó: phải là một chương trình thường, và không phải Explorer.
+    fn opener(&self, id: u32) -> Option<String> {
+        let i = self.items.iter().find(|i| i.id == id)?;
+        let exe = if i.pin.exe.is_empty() { i.wins.first().map(|w| w.exe.clone())? } else { i.pin.exe.clone() };
+        let name = sys::file_name(&exe).to_lowercase();
+        (name.ends_with(".exe") && !sys::web(&i.pin.aumid) && !["explorer.exe", "applicationframehost.exe"].contains(&&name[..])).then_some(exe)
+    }
+    /// Có thứ đang được kéo ngang qua. Trả true nếu thả xuống đây thì có việc để làm.
+    pub fn haul(&mut self, win: isize, at: Option<POINT>, files: bool) -> bool {
+        let Some(p) = at else {
+            (self.hauled, self.hauling) = (None, None);
+            (0..self.docks.len()).for_each(|n| self.pointer(n, None));
+            return false;
+        };
+        let now = Instant::now();
+        self.hauling = Some(now);
+        if let Some(n) = self.docks.iter().position(|d| d.p.input.0 as isize == win) {
+            self.docks[n].used = now;
+            self.reveal(n, true);
+            let (r, k) = (self.docks[n].rect(), self.docks[n].p.scale);
+            self.pointer(n, Some(((p.x - r.left) as f32 / k, (p.y - r.top) as f32 / k)));
+            self.docks[n].rest = None; // ảnh xem trước do phần kéo thả tự mở
+        }
+        let stop = self.stop_at(win, p);
+        if let (Some(Stop::Shot(_)), Some(q)) = (stop, &mut self.popup) {
+            let (r, k) = (q.rect(), q.p.scale);
+            q.point(Some(((p.x - r.left) as f32 / k, (p.y - r.top) as f32 / k)));
+        }
+        if self.hauled.map(|h| h.0) != stop {
+            self.hauled = stop.map(|s| (s, now, false));
+        }
+        files && matches!(stop, Some(Stop::Icon(_, id)) if self.opener(id).is_some())
+    }
+    /// Dừng một nhịp trên icon hoặc trên ảnh xem trước thì gọi cửa sổ lên để thả vào.
+    fn haul_on(&mut self, now: Instant) {
+        // Nguồn kéo bị tắt ngang thì không ai báo là đã thôi kéo
+        if self.hauling.is_some_and(|t| now - t > Duration::from_secs(2)) && !sys::down(VK_LBUTTON) && !sys::down(VK_RBUTTON) {
+            self.haul(0, None, false);
+        }
+        let Some((stop, since, done)) = &mut self.hauled else { return };
+        if *done || now - *since < Duration::from_millis(250) {
+            return;
+        }
+        *done = true;
+        match *stop {
+            Stop::Icon(n, id) => {
+                let wins: Vec<isize> = self.items.iter().filter(|i| i.id == id).flat_map(|i| i.wins.iter().map(|w| w.h)).collect();
+                match wins[..] {
+                    [] => {}
+                    [h] => {
+                        self.dismiss();
+                        sys::bring(h);
+                    }
+                    _ => self.preview(n, id),
+                }
+            }
+            Stop::Shot(i) => {
+                if let Some(Popup { kind: Kind::Preview { wins, .. }, .. }) = &self.popup && let Some(h) = wins.get(i).map(|w| w.0.h) {
+                    sys::bring(h);
+                    self.dismiss();
+                }
+            }
+        }
+    }
+    /// Thả file lên icon: mở bằng app đó.
+    pub fn unload(&mut self, win: isize, p: POINT, files: Vec<String>) {
+        if let Some(Stop::Icon(_, id)) = self.stop_at(win, p) && let Some(exe) = self.opener(id).filter(|_| !files.is_empty()) {
+            self.hop(id, 2);
+            sys::launch_with(&exe, &files.iter().map(|f| format!("\"{f}\"")).collect::<Vec<_>>().join(" "));
         }
     }
     fn start(&mut self, id: u32) {
@@ -1458,7 +1797,7 @@ impl App {
         match i {
             0 => self.toggle_start(Some(n)),
             1 | 2 => self.toggle_quick(n),
-            _ => sys::press(&[VK_LWIN, VK_A]),
+            _ => self.toggle_notes(n),
         }
     }
 
@@ -1475,6 +1814,31 @@ impl App {
         }
         if let Some(p) = &self.pad && p.p.input == h {
             return self.on_pad(h, msg, w, l);
+        }
+        if let Some(t) = &mut self.tuck && t.p.input == h {
+            let said = t.on(h, msg, w, l)?;
+            let list = self.trays_now();
+            match said {
+                tray::Said::Nothing => {}
+                tray::Said::Close => self.close_tuck(),
+                tray::Said::Click(id, p) => {
+                    self.close_tuck();
+                    self.lost = None; // icon của chính SuperWidgets mở bảng cài đặt ngay sau đó
+                    if let Some(i) = list.iter().find(|i| i.id == id) {
+                        self.press_tray(i, p, sys::cursor());
+                    }
+                }
+                tray::Said::Pin(id) => {
+                    self.close_tuck();
+                    self.pin_tray(&list, id, true);
+                }
+            }
+            return Some(LRESULT((msg == WM_SETCURSOR) as isize));
+        }
+        if let Some(s) = &mut self.shelf && s.p.input == h {
+            let wish = s.on(h, msg, w, l)?;
+            self.act_shelf(wish);
+            return Some(LRESULT((msg == WM_SETCURSOR) as isize));
         }
         if let Some(a) = self.bars.as_mut().and_then(|b| b.on(h, msg, w, l)) {
             self.on_bar(h, a);
@@ -1531,13 +1895,24 @@ impl App {
             WM_MOUSEACTIVATE => return Some(LRESULT(MA_NOACTIVATE as isize)),
             WM_MOUSEMOVE => {
                 track(h);
-                self.pointer(n, Some((x, y)));
+                if !self.slide_on(n, x) {
+                    self.pointer(n, Some((x, y)));
+                }
             }
             WM_MOUSELEAVE => self.pointer(n, None),
+            // Mất quyền giữ chuột giữa chừng (hộp thoại quyền, màn hình khoá): coi như thả ra
+            WM_CAPTURECHANGED => {
+                let d = &mut self.docks[n];
+                (d.pressed, d.pressed_button, d.pressed_card, d.pressed_tray) = (None, None, false, None);
+                self.slide_end(n);
+            }
             WM_LBUTTONDOWN => {
                 let d = &mut self.docks[n];
                 d.pressed = Self::cell_at(d, x);
                 d.pressed_button = Self::button_at(d, x);
+                d.pressed_tray = d.tray_at(x);
+                d.carry = d.cells.iter().find(|c| Some(c.id) == d.pressed).map(|c| Carry { id: c.id, from: x, grab: x - c.x.v, x, on: false });
+                d.knob = if d.pressed_button == Some(2) { self.volume.read().map(|v| (x, if v.1 { 0.0 } else { v.0 }, false)) } else { None };
                 if let Some(b) = d.pressed_button {
                     d.buttons[b].press.response = 0.12;
                     d.buttons[b].press.go(1.0);
@@ -1553,11 +1928,28 @@ impl App {
             WM_LBUTTONUP => {
                 unsafe { _ = ReleaseCapture() };
                 let d = &mut self.docks[n];
-                let (c, b) = (d.pressed.take(), d.pressed_button.take());
+                let (c, b, t) = (d.pressed.take(), d.pressed_button.take(), d.pressed_tray.take());
                 d.p.dirty = true;
                 if let Some(b) = b {
                     d.buttons[b].press.response = 0.3;
                     d.buttons[b].press.go(0.0);
+                }
+                if self.slide_end(n) {
+                    self.docks[n].pressed_card = false;
+                    self.pointer(n, Some((x, y)).filter(|_| (0.0..=H).contains(&y)));
+                    return Some(LRESULT(0));
+                }
+                let d = &mut self.docks[n];
+                if let Some(t) = t {
+                    let icon = if t > 0 { d.trays.get(t - 1).cloned() } else { None };
+                    match icon {
+                        // Kéo hẳn lên trên dock rồi thả: cất vào khay nhỏ
+                        Some(i) if y < -24.0 => self.pin_tray(&self.trays_now(), i.id, false),
+                        Some(i) if d.tray_at(x) == Some(t) => self.press_tray(&i, Press::Left, sys::cursor()),
+                        None if d.tray_at(x) == Some(0) => self.toggle_tuck(n),
+                        _ => {}
+                    }
+                    return Some(LRESULT(0));
                 }
                 if std::mem::take(&mut d.pressed_card) && let Some((kind, part)) = self.strip.up([x - d.cards_x(), y]) {
                     self.press_card(kind, part);
@@ -1572,6 +1964,12 @@ impl App {
                     }
                 }
             }
+            WM_MBUTTONUP | WM_RBUTTONUP if self.docks[n].tray_at(x).is_some_and(|i| i > 0) => {
+                let d = &self.docks[n];
+                if let Some(i) = d.tray_at(x).and_then(|i| d.trays.get(i - 1).cloned()) {
+                    self.press_tray(&i, if msg == WM_RBUTTONUP { Press::Right } else { Press::Middle }, sys::cursor());
+                }
+            }
             WM_MBUTTONUP => {
                 if let Some(id) = Self::cell_at(&self.docks[n], x) {
                     self.start(id);
@@ -1584,13 +1982,7 @@ impl App {
             },
             WM_MOUSEWHEEL => {
                 if self.docks[n].over_button == Some(2) && let Some((v, _)) = self.volume.read() {
-                    let to = (v + ((w.0 >> 16) as i16).signum() as f32 * 0.02).clamp(0.0, 1.0);
-                    self.volume.set(to);
-                    self.vol = if to > 0.5 { 2 } else { 1 };
-                    let d = &mut self.docks[n];
-                    let x = d.button_x(2) + 17.0;
-                    d.say(&self.g, &format!("Âm lượng {}", (to * 100.0).round()), x);
-                    d.p.dirty = true;
+                    self.loud(n, (v + ((w.0 >> 16) as i16).signum() as f32 * 0.02).clamp(0.0, 1.0));
                 }
             }
             WM_SETCURSOR => {
@@ -1622,7 +2014,7 @@ impl App {
         let d = &mut self.docks[n];
         d.bubble.jump(0.0);
         if d.shown {
-            let _ = d.draw(&self.g, &self.icons, self.vol, self.net, &self.clock, &self.strip, &self.song, self.pet.as_ref().filter(|_| n == 0));
+            let _ = d.draw(&self.g, &self.icons, self.vol, self.net, &self.clock, &self.strip, &self.song, self.pet.as_ref().filter(|_| n == 0), &self.tray_pics);
             unsafe { _ = DwmFlush().and_then(|_| DwmFlush()) };
         }
     }
@@ -1647,6 +2039,9 @@ impl App {
         }
         let mut q = Popup { p, kind, card: [w, h], dock: n, hot: None, hot_x: false, lit: vec![Spring::new(0.0, 0.22, 1.0); count], away: None, leaving: false, was };
         q.register();
+        if !menu {
+            crate::drops::accept(q.p.input);
+        }
         self.popup = Some(q);
     }
     fn menu(&mut self, n: usize, id: Option<u32>) {
@@ -1682,6 +2077,9 @@ impl App {
                 l.push(("Thẻ trên dock…".into(), Act::Cards(n)));
                 l.push(("Linh vật…".into(), Act::Pets(n)));
                 l.push(("Launchpad".into(), Act::Pad));
+                if self.clips.is_some() {
+                    l.push(("Lịch sử sao chép".into(), Act::Shelf(What::Clips)));
+                }
                 let on = self.widgets.cfg.on("on.bar", false);
                 l.push((if on { "Tắt thanh menu trên cùng" } else { "Bật thanh menu trên cùng" }.into(), Act::Set("on.bar".into(), if on { "0" } else { "1" })));
                 if self.charge.on {
@@ -1717,7 +2115,11 @@ impl App {
         let rows = i.wins.len().div_ceil(fit).min((((sh - 160.0) / ROW) as usize).max(1));
         let wins: Vec<(Win, isize)> = i.wins.iter().take(fit * rows).map(|w| (w.clone(), 0)).collect();
         let (count, across) = (wins.len(), wins.len().min(fit));
-        let kind = Kind::Preview { of: id, wins, fit, icon: i.key().into() };
+        let pics = wins.iter().map(|(w, _)| {
+            let s = crate::shots::of(w.h).filter(|_| sys::iconic(w.h))?;
+            Some((self.g.bitmap(&s.px, s.w, s.h)?, [s.w as f32, s.h as f32]))
+        }).collect();
+        let kind = Kind::Preview { of: id, wins, pics, fit, icon: i.key().into() };
         let x = self.center_of(n, id);
         self.popup(n, Place::Dock(x), kind, 16.0 + across as f32 * (TW + 8.0), rows as f32 * ROW + 14.0, count);
     }
@@ -1879,8 +2281,16 @@ impl App {
                 p.save(&self.g);
             },
             Act::Panel => self.toggle_settings(),
+            Act::Shelf(w) => self.toggle_shelf(w, None),
+            Act::WipeClips => if let Some(c) = &self.clips {
+                c.send(Job::Clear);
+            },
             Act::Peek => self.charge.peek(),
-            Act::Notices => sys::press(&[VK_LWIN, VK_A]),
+            Act::Notices => {
+                let n = self.under_mouse();
+                self.lost = None;
+                self.toggle_notes(n);
+            }
             Act::Tidy => self.widgets.tidy(),
             Act::File(FileAct::Rename(p, n)) => self.dialog(Some((p, n)), String::new()),
             Act::File(a) => files::run(a),
@@ -1989,8 +2399,23 @@ impl App {
         }
         self.check_find();
         let cfg = &self.widgets.cfg;
-        tabs::listen(self.ear, cfg.on("start", true), cfg.on("alttab", true));
+        tabs::listen(self.ear, cfg.on("start", true), cfg.on("alttab", true), self.charge.on && cfg.on("clips", true));
+        if (self.charge.on && cfg.on("clips", true)) != self.clips.is_some() {
+            self.clips = if self.clips.is_none() { Some(Clips::new(self.ear)) } else { None };
+        }
         self.charge.apply(cfg);
+        let want = self.charge.on && cfg.on("dock.tray", true) && cfg.on("on.dock", true);
+        if want != self.trays.is_some() {
+            self.trays = if want { Some(Trays::new(self.ear)) } else { None };
+            self.take_trays();
+        }
+        let want = self.charge.on && self.widgets.cfg.on("notes", true);
+        if want != self.notes.is_some() {
+            self.notes = if want { Some(Notes::new(self.ear)) } else { None };
+            self.noted = None;
+            self.alerts.clear();
+        }
+        let cfg = &self.widgets.cfg;
         let keep = self.charge.on && cfg.on("on.dock", true) && !cfg.on("dockhide", true);
         if self.docks.iter().any(|d| d.floor != taskbar::floor(d.screen)) {
             let _ = self.raise_docks();
@@ -2047,12 +2472,13 @@ impl App {
         let was = unsafe { GetForegroundWindow() }.0 as isize;
         self.quick = None;
         self.hush(n);
+        let voices = if self.sample { vec![] } else { sys::Voice::all(quick::VOICES) };
         let (d, a) = (&self.docks[n], areas(self.sample)[n].work);
         let (k, r) = (d.p.scale, d.rect());
-        let (w, h) = ((quick::SIZE[0] * k).round() as i32, (quick::SIZE[1] * k).round() as i32);
+        let (w, h) = ((quick::WIDTH * k).round() as i32, (quick::height(if self.sample { 2 } else { voices.len() }) * k).round() as i32);
         let (x, bottom) = ((r.right.min(a.right - 8) - w).max(a.left + 8), r.top - (12.0 * k) as i32);
         let Some(p) = Panel::around(&self.g, d.screen, RECT { left: x, top: bottom - h, right: x + w, bottom }, k, true) else { return };
-        let mut q = Quick::new(p, n, was, self.charge.hidden(), self.sample);
+        let mut q = Quick::new(p, n, was, self.charge.hidden(), self.sample, voices);
         q.p.visible(true);
         q.p.show.go(1.0);
         if !self.sample {
@@ -2068,6 +2494,223 @@ impl App {
             q.p.away();
             self.lost = Some(Instant::now());
         }
+    }
+
+    // ---------- Icon khay ----------
+
+    pub fn trays_now(&self) -> Vec<tray::Icon> {
+        if self.sample { tray::sample() } else { self.trays.as_ref().map_or(vec![], |t| t.icons()) }
+    }
+    /// Có icon khay thêm, đổi hoặc mất: cập nhật dock và khay nhỏ.
+    pub fn take_trays(&mut self) {
+        let list = self.trays_now();
+        self.tray_pics.retain(|id, _| list.iter().any(|i| i.id == *id));
+        for i in &list {
+            if self.tray_pics.get(&i.id).is_none_or(|p| p.0 != i.rev) {
+                self.tray_pics.insert(i.id, (i.rev, self.g.bitmap(&i.px, i.side, i.side)));
+            }
+        }
+        let (on, rest) = tray::split(&list, self.widgets.cfg.get("tray.pins"));
+        let w = if list.is_empty() { 0.0 } else { MOUTH + SLOT * on.len() as f32 + 6.0 };
+        // Có app đổi dòng chú thích mỗi giây: chỉ vẽ lại khi hình đổi
+        let mut wider = false;
+        let looks = |l: &[tray::Icon]| l.iter().map(|i| (i.id, i.rev)).collect::<Vec<_>>();
+        for d in &mut self.docks {
+            d.p.dirty |= looks(&d.trays) != looks(&on);
+            d.trays = on.clone();
+            if d.tray_w != w {
+                d.tray_w = w;
+                d.arrange(0.3);
+                wider = true;
+            }
+        }
+        if wider {
+            self.fit(); // cửa sổ vẽ cũng phải rộng theo
+        }
+        if let Some(t) = self.tuck.as_mut().filter(|t| !t.leaving) {
+            // Khay nhỏ không đổi cỡ được: số dòng khác thì đóng lại
+            if tray::size(t.list.len()) == tray::size(rest.len()) {
+                (t.list, t.p.dirty) = (rest, true);
+            } else {
+                self.close_tuck();
+            }
+        }
+    }
+    fn pin_tray(&mut self, list: &[tray::Icon], id: u64, on: bool) {
+        if let Some(i) = list.iter().find(|i| i.id == id) {
+            let pins = tray::repin(list, self.widgets.cfg.get("tray.pins"), &i.key, on);
+            self.widgets.cfg.set("tray.pins", &pins);
+            self.take_trays();
+        }
+    }
+    fn press_tray(&mut self, i: &tray::Icon, p: Press, at: POINT) {
+        let twice = Duration::from_millis(unsafe { GetDoubleClickTime() } as u64);
+        let double = p == Press::Left && self.tray_last.take().is_some_and(|(id, t)| id == i.id && t.elapsed() < twice);
+        if p == Press::Left && !double {
+            self.tray_last = Some((i.id, Instant::now()));
+        }
+        tray::press(i, if double { Press::Double } else { p }, at);
+    }
+    fn toggle_tuck(&mut self, n: usize) {
+        if self.tuck.as_ref().is_some_and(|t| !t.leaving) {
+            return self.close_tuck();
+        }
+        if self.just_lost() {
+            return;
+        }
+        let was = unsafe { GetForegroundWindow() }.0 as isize;
+        let rest = tray::split(&self.trays_now(), self.widgets.cfg.get("tray.pins")).1;
+        self.tuck = None;
+        self.hush(n);
+        let (d, [w, h]) = (&self.docks[n], tray::size(rest.len()));
+        let (k, r) = (d.p.scale, d.rect());
+        let (w, h) = ((w * k).round() as i32, (h * k).round() as i32);
+        let mid = r.left + ((d.tray_x(0) + MOUTH / 2.0) * k) as i32;
+        let x = (mid - w / 2).clamp(d.screen.left + 8, (d.screen.right - 8 - w).max(d.screen.left + 8));
+        let bottom = r.top - (12.0 * k) as i32;
+        let Some(mut p) = Panel::around(&self.g, d.screen, RECT { left: x, top: bottom - h, right: x + w, bottom }, k, true) else { return };
+        p.visible(true);
+        p.show.go(1.0);
+        if !self.sample {
+            p.take_focus();
+        }
+        self.tuck = Some(Tuck::new(p, n, was, rest));
+        self.trimmed = false;
+    }
+    fn close_tuck(&mut self) {
+        if let Some(t) = self.tuck.as_mut().filter(|t| !t.leaving) {
+            t.leaving = true;
+            sys::give_back(t.p.input, t.was);
+            t.p.away();
+            self.lost = Some(Instant::now());
+        }
+    }
+
+    // ---------- Lịch sử sao chép ----------
+
+    pub fn copied(&mut self) {
+        if let Some(c) = &self.clips {
+            c.send(Job::Look);
+        }
+    }
+    /// `on`: dock vừa bấm; None là mở bằng phím, hiện giữa màn hình đang có con trỏ.
+    pub fn toggle_shelf(&mut self, what: What, on: Option<usize>) {
+        let lost = self.just_lost();
+        if let Some(s) = self.shelf.as_mut().filter(|s| !s.leaving) {
+            let same = s.what == what;
+            s.leave();
+            self.lost = Some(Instant::now());
+            if same {
+                return;
+            }
+        }
+        if self.docks.is_empty() || (on.is_some() && lost) {
+            return;
+        }
+        let was = unsafe { GetForegroundWindow() }.0 as isize;
+        let n = on.unwrap_or_else(|| self.under_mouse());
+        self.shelf = None;
+        self.close_start();
+        self.hush(n);
+        let (d, a) = (&self.docks[n], areas(self.sample)[n].work);
+        // Màn hình thấp thì thu nhỏ cho vừa
+        let k = d.p.scale * ((a.bottom - a.top) as f32 / d.p.scale / (shelf::H + 24.0)).min(1.0);
+        let (w, h) = ((shelf::W * k).round() as i32, (shelf::H * k).round() as i32);
+        let r = d.rect();
+        let (x, y) = match on {
+            Some(_) => ((r.right.min(a.right - 8) - w).max(a.left + 8), (r.top - (12.0 * k) as i32 - h).max(a.top + 8)),
+            None => (a.left + (a.right - a.left - w) / 2, a.top + (a.bottom - a.top - h) / 2),
+        };
+        let Some(mut p) = Panel::around(&self.g, d.screen, RECT { left: x, top: y, right: x + w, bottom: y + h }, k, true) else { return };
+        p.visible(true);
+        p.show.go(1.0);
+        if !self.sample {
+            p.take_focus();
+        }
+        self.shelf = Some(Shelf::new(p, what, was));
+        self.fill_shelf(true);
+        self.trimmed = false;
+    }
+    /// Không được phép đọc thông báo thì mở trung tâm của Windows.
+    fn toggle_notes(&mut self, n: usize) {
+        if self.sample || self.notes.as_ref().is_some_and(|n| !n.denied()) { self.toggle_shelf(What::Notes, Some(n)) } else { sys::press(&[VK_LWIN, VK_N]) }
+    }
+    fn fill_shelf(&mut self, fresh: bool) {
+        let Some(s) = self.shelf.as_mut().filter(|s| !s.leaving) else { return };
+        let l = match (s.what, &self.clips) {
+            (What::Clips, Some(c)) => c.lines(&s.ed.text()),
+            (What::Clips, None) if self.sample => clips::sample(),
+            (What::Notes, _) if self.sample => notes::sample(),
+            (What::Notes, _) => self.notes.as_ref().and_then(|n| n.list()).map_or(vec![], |l| notes::lines(&l)),
+            _ => vec![],
+        };
+        s.show(l, fresh);
+        self.want_icons();
+    }
+    pub fn take_clips(&mut self) {
+        let Some(c) = &self.clips else { return };
+        let mut only = false;
+        while let Ok((id, px, w, h)) = c.thumbs.try_recv() {
+            only = true;
+            if let Some(s) = self.shelf.as_mut().filter(|s| s.what == What::Clips) {
+                s.thumbs.insert(id, self.g.bitmap(&px, w, h).map(|b| (b, [w as f32, h as f32])));
+                s.p.dirty = true;
+            }
+        }
+        if !only && self.shelf.as_ref().is_some_and(|s| s.what == What::Clips) {
+            self.fill_shelf(false);
+        }
+    }
+    fn act_shelf(&mut self, w: shelf::Wish) {
+        use shelf::Wish;
+        let Some(s) = &mut self.shelf else { return };
+        let (what, was) = (s.what, s.was);
+        if matches!(w, Wish::Close) || (matches!(w, Wish::Open(_) | Wish::Foot(_))) {
+            s.leave();
+            self.lost = Some(Instant::now());
+        }
+        match (what, w) {
+            (_, Wish::Typed) => self.fill_shelf(true),
+            (What::Clips, w) => {
+                let Some(c) = &self.clips else { return };
+                match w {
+                    // Đang ở màn hình nền thì chỉ đưa vào clipboard
+                    Wish::Open(id) => c.send(Job::Put(id, if sys::shellish(hw(was)) { 0 } else { was })),
+                    Wish::Pin(id) => c.send(Job::Pin(id)),
+                    Wish::Drop(id) => c.send(Job::Drop(id)),
+                    Wish::Foot(_) => self.sure("Xoá lịch sử sao chép?".into(), "Mục đã ghim được giữ lại. Phần còn lại không lấy lại được.", "Xoá hết", Act::WipeClips),
+                    _ => {}
+                }
+            }
+            (What::Notes, w) => {
+                let Some(l) = self.notes.as_ref().and_then(|n| n.list()) else { return };
+                match w {
+                    Wish::Open(id) => if let Some(n) = l.into_iter().find(|n| n.id as u64 == id) {
+                        self.open_note(&n);
+                    },
+                    Wish::Drop(id) => self.tell_notes(notes::Job::Drop(id as u32)),
+                    Wish::Foot(0) => sys::press(&[VK_LWIN, VK_N]),
+                    Wish::Foot(_) => self.tell_notes(notes::Job::Clear),
+                    _ => {}
+                }
+            }
+        }
+    }
+    fn tell_notes(&mut self, j: notes::Job) {
+        if let Some(n) = &self.notes {
+            n.send(j);
+        }
+        self.take_notes();
+    }
+    /// Đưa app đã gửi lên trước, chưa mở thì mở, rồi bỏ thông báo.
+    fn open_note(&mut self, n: &notes::Note) {
+        let win = self.sender(n).and_then(|id| self.items.iter().find(|i| i.id == id)).and_then(|i| i.wins.iter().map(|w| w.h).min_by_key(|h| self.order.iter().position(|o| o == h).unwrap_or(usize::MAX)));
+        match win {
+            Some(h) => sys::bring(h),
+            None if !n.aumid.is_empty() => sys::launch(format!("shell:AppsFolder\\{}", n.aumid)),
+            None => {}
+        }
+        self.tell_notes(notes::Job::Drop(n.id));
     }
 
     // ---------- Menu Start ----------
@@ -2104,7 +2747,7 @@ impl App {
         }
         let size = self.docks.iter().map(|d| d.p.scale).fold(1.0, f32::max) * ICON * 1.36;
         let a = self.start.iter().flat_map(|s| s.visible()).filter_map(|i| self.apps.all.get(i)).map(|a| a.key());
-        let all: Vec<String> = a.chain(self.finder.iter().filter(|f| !f.leaving).flat_map(|f| f.icons())).collect();
+        let all: Vec<String> = a.chain(self.finder.iter().filter(|f| !f.leaving).flat_map(|f| f.icons())).chain(self.shelf.iter().filter(|s| !s.leaving).flat_map(|s| s.icons())).collect();
         for k in all {
             if !self.icons.contains_key(&k) {
                 self.icons.insert(k.clone(), None);
@@ -2700,14 +3343,18 @@ impl Popup {
                     g.text(s, 13.5, false, false, [c[0] + 14.0, c[1], c[2] - 20.0, c[3]], pal.text, if off { 0.45 * o } else { o });
                 }
             }
-            Kind::Preview { wins, icon, .. } => {
+            Kind::Preview { wins, icon, pics, .. } => {
                 for (i, (w, t)) in wins.iter().enumerate() {
                     let c = cells[i];
                     g.pill(c[0], c[1], c[2], c[3], 18.0, pal.fill, lit[i].v * o);
                     g.text(&w.title, 12.5, true, false, [c[0] + 12.0, c[1] + 3.0, TW - 46.0, HEAD], pal.text, o);
                     if *t == 0 {
                         g.pill(c[0] + 6.0, c[1] + HEAD + 2.0, TW - 12.0, TH, 12.0, pal.fill, o);
-                        if let Some(Some(b)) = icons.get(icon) {
+                        if let Some((b, z)) = &pics[i] {
+                            let f = ((TW - 12.0) / z[0]).min(TH / z[1]);
+                            let (w, h) = (z[0] * f, z[1] * f);
+                            g.image(b, c[0] + (TW - w) / 2.0, c[1] + HEAD + 2.0 + (TH - h) / 2.0, w, h, o);
+                        } else if let Some(Some(b)) = icons.get(icon) {
                             g.image(b, c[0] + TW / 2.0 - 22.0, c[1] + HEAD + 2.0 + TH / 2.0 - 22.0, 44.0, 44.0, o);
                         }
                     }
@@ -2736,6 +3383,102 @@ mod tests {
         let m = magnify(5, 64.0, Some(64.0 + 2.5 * CELL));
         assert!(m[2].0 > 1.33 && m[2].0 > m[1].0 && m[1].0 > m[0].0);
         assert!(m[2].1.abs() < 0.01 && (m[0].1 + m[4].1).abs() < 0.01);
+    }
+    /// Dock mẫu ngoài màn hình, bấm và kéo bằng thông điệp như Windows gửi. Không đụng tới chuột, âm lượng hay lựa chọn thật.
+    #[test]
+    #[ignore]
+    fn real_drags_on_a_sample_dock() {
+        use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+        unsafe extern "system" fn plain(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            unsafe { DefWindowProcW(h, m, w, l) }
+        }
+        let ear = unsafe {
+            let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            windows::Win32::System::Ole::OleInitialize(None).unwrap();
+            let me = GetModuleHandleW(None).unwrap();
+            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(plain), hInstance: me.into(), lpszClassName: w!("SuperWidgetsRust"), ..Default::default() });
+            CreateWindowExW(WS_EX_TOOLWINDOW, w!("SuperWidgetsRust"), w!("test ear"), WS_POPUP, 0, 0, 0, 0, None, None, Some(me.into()), None).unwrap()
+        };
+        let mut a = App::new(ear, Some((Instant::now(), 0))).unwrap();
+        a.demo = None;
+        a.take_trays();
+        (0..90).for_each(|_| _ = a.frame(0.04));
+        let (h, k) = (a.docks[0].p.input, a.docks[0].p.scale);
+        let send = |a: &mut App, h: HWND, m: u32, x: f32, y: f32| {
+            let (x, y) = ((x * k).round() as i32, (y * k).round() as i32);
+            a.on(h, m, WPARAM(0), LPARAM(((x & 0xFFFF) | (y & 0xFFFF) << 16) as isize));
+        };
+        let ids = |a: &App| a.items.iter().map(|i| i.id).collect::<Vec<_>>();
+        let was = ids(&a);
+        assert!(was.len() > 3, "cần ít nhất vài icon");
+
+        // Đổi chỗ: icon đầu sang chỗ thứ ba, mọi dock cùng thứ tự
+        let at = |i: usize| Dock::x0() + CELL * (i as f32 + 0.5);
+        send(&mut a, h, WM_LBUTTONDOWN, at(0), 30.0);
+        send(&mut a, h, WM_MOUSEMOVE, at(0) + 4.0, 30.0);
+        assert_eq!(ids(&a), was, "nhích nhẹ chưa phải là kéo");
+        for i in 0..=10 {
+            send(&mut a, h, WM_MOUSEMOVE, at(0) + CELL * 0.2 * i as f32, 30.0);
+        }
+        send(&mut a, h, WM_LBUTTONUP, at(2), 30.0);
+        assert_eq!(ids(&a)[..4], [was[1], was[2], was[0], was[3]]);
+        for d in &a.docks {
+            assert_eq!(d.cells.iter().filter(|c| !c.gone).map(|c| c.id).collect::<Vec<_>>(), ids(&a));
+        }
+        assert!(a.docks[0].carry.is_none() && a.start.is_none());
+
+        // Kéo file tới: dock đang ẩn phải hiện, icon nhận được file, ra khỏi thì thôi
+        a.reveal(0, false);
+        let r = a.docks[0].rect();
+        let p = POINT { x: r.left + (at(1) * k) as i32, y: r.top + (30.0 * k) as i32 };
+        let ok = a.haul(h.0 as isize, Some(p), true);
+        let id = ids(&a)[1];
+        assert!(a.docks[0].shown && matches!(a.hauled, Some((Stop::Icon(0, i), _, false)) if i == id));
+        assert_eq!(ok, a.opener(id).is_some());
+        assert!(!a.haul(h.0 as isize, Some(p), false), "không phải file thì không thả được lên icon");
+        a.haul(h.0 as isize, None, false);
+        assert!(a.hauled.is_none() && a.hauling.is_none());
+
+        // Icon khay: kéo lên trên thì cất đi, kéo từ khay nhỏ ra ngoài thì về dock
+        (0..60).for_each(|_| _ = a.frame(0.04));
+        assert_eq!((a.docks[0].trays.len(), a.docks[0].tray_w > 0.0), (4, true));
+        let x = a.docks[0].tray_x(2) + 10.0;
+        send(&mut a, h, WM_LBUTTONDOWN, x, 30.0);
+        send(&mut a, h, WM_LBUTTONUP, x, -60.0);
+        assert_eq!(a.docks[0].trays.iter().map(|i| i.id).collect::<Vec<_>>(), [1, 3, 4]);
+        (0..60).for_each(|_| _ = a.frame(0.04));
+        let x = a.docks[0].tray_x(0) + 8.0;
+        send(&mut a, h, WM_LBUTTONDOWN, x, 30.0);
+        send(&mut a, h, WM_LBUTTONUP, x, 30.0);
+        let t = a.tuck.as_ref().unwrap();
+        assert_eq!(t.list.iter().map(|i| i.id).collect::<Vec<_>>(), [2, 5, 6, 7]);
+        let th = t.p.input;
+        send(&mut a, th, WM_LBUTTONDOWN, 35.0, 35.0);
+        send(&mut a, th, WM_MOUSEMOVE, 35.0, 200.0);
+        send(&mut a, th, WM_LBUTTONUP, 35.0, 200.0);
+        assert_eq!(a.docks[0].trays.iter().map(|i| i.id).collect::<Vec<_>>(), [1, 3, 4, 2]);
+        assert!(a.tuck.as_ref().unwrap().leaving);
+
+        // Bảng danh sách: đổi qua lại giữa hai loại, chọn, lọc, đóng
+        a.lost = None;
+        a.toggle_shelf(What::Clips, None);
+        assert!(a.shelf.as_ref().is_some_and(|s| s.what == What::Clips && !s.leaving));
+        a.toggle_shelf(What::Notes, Some(0));
+        assert!(a.shelf.as_ref().is_some_and(|s| s.what == What::Notes && !s.leaving));
+        let sh = a.shelf.as_ref().unwrap().p.input;
+        a.on(sh, WM_KEYDOWN, WPARAM(VK_DOWN.0 as usize), LPARAM(0));
+        a.on(sh, WM_KEYDOWN, WPARAM(VK_ESCAPE.0 as usize), LPARAM(0));
+        assert!(a.shelf.as_ref().unwrap().leaving);
+        (0..60).for_each(|_| _ = a.frame(0.04));
+        assert!(a.shelf.is_none() && a.tuck.is_none());
+
+        // Chấm đỏ mất khi app lên trước
+        let id = ids(&a)[0];
+        a.alert(id, false);
+        assert_eq!(a.docks[0].cells.iter().find(|c| c.id == id).unwrap().alert.to, 1.0);
+        a.alerts.clear();
+        a.show_alerts();
+        assert_eq!(a.docks[0].cells.iter().find(|c| c.id == id).unwrap().alert.to, 0.0);
     }
     #[test]
     fn drawing_window_stays_on_its_screen() {

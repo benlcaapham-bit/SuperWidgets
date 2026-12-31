@@ -127,7 +127,7 @@ fn props(paths: &[String]) {
 // ---------- Khay nhớ tạm ----------
 
 const CF_HDROP: u32 = 15;
-fn dropped(h: HDROP) -> Vec<String> {
+pub fn dropped(h: HDROP) -> Vec<String> {
     unsafe {
         (0..DragQueryFileW(h, u32::MAX, None)).map(|i| {
             let mut b = vec![0u16; DragQueryFileW(h, i, None) as usize + 1];
@@ -157,10 +157,11 @@ fn clipped() -> Option<(Vec<String>, bool)> {
         l.map(|l| (l, cut))
     }
 }
-/// Nội dung CF_HDROP cho một đường dẫn.
-fn hdrop(p: &str) -> Vec<u8> {
+/// Nội dung CF_HDROP cho các đường dẫn.
+pub fn hdrop(l: &[String]) -> Vec<u8> {
     let mut b: Vec<u8> = [size_of::<DROPFILES>() as u32, 0, 0, 0, 1].iter().flat_map(|v| v.to_le_bytes()).collect();
-    b.extend(p.encode_utf16().chain([0, 0]).flat_map(u16::to_le_bytes));
+    l.iter().for_each(|p| b.extend(p.encode_utf16().chain([0]).flat_map(u16::to_le_bytes)));
+    b.extend([0, 0]);
     b
 }
 fn clip(p: &str) {
@@ -169,7 +170,7 @@ fn clip(p: &str) {
             return;
         }
         let _ = EmptyClipboard();
-        for (f, b) in [(CF_HDROP, hdrop(p)), (effect_format(), 5u32.to_le_bytes().to_vec())] {
+        for (f, b) in [(CF_HDROP, hdrop(&[p.into()])), (effect_format(), 5u32.to_le_bytes().to_vec())] {
             if let Ok(m) = GlobalAlloc(GMEM_MOVEABLE, b.len()) {
                 let to = GlobalLock(m) as *mut u8;
                 if !to.is_null() {
@@ -218,7 +219,7 @@ pub fn drag_out(h: HWND, path: &str) {
 }
 #[implement(IDropTarget)]
 struct Target;
-fn files_of(d: &Option<IDataObject>) -> Vec<String> {
+pub fn files_of(d: &Option<IDataObject>) -> Vec<String> {
     let f = FORMATETC { cfFormat: CF_HDROP as u16, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 };
     d.as_ref().map_or(vec![], |d| unsafe {
         d.GetData(&f).map_or(vec![], |mut m| {
@@ -786,7 +787,7 @@ mod tests {
     }
     #[test]
     fn clipboard_block_is_laid_out_as_windows_expects() {
-        let b = hdrop(r"C:\ả");
+        let b = hdrop(&[r"C:\ả".into()]);
         assert_eq!((size_of::<DROPFILES>(), b.len(), b[0], b[16]), (20, 20 + 6 * 2, 20, 1));
         assert_eq!(&b[b.len() - 4..], [0; 4]);
     }

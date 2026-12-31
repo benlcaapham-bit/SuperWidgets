@@ -1,5 +1,5 @@
 // Khay cài đặt nhanh, mở từ dock: Wi-Fi, Bluetooth, chế độ tối, chụp màn hình, âm lượng, độ sáng.
-use crate::{conf::Config, dock::*, gfx::*, glass::*, sys::{self, Volume}, taskbar, widget::{Meter, Taps, within}};
+use crate::{conf::Config, dock::*, gfx::*, glass::*, sys::{self, Voice, Volume}, taskbar, widget::{Meter, Taps, within}};
 use std::{sync::{Mutex, mpsc::*}, time::Duration};
 use windows::Devices::Radios::*;
 use windows::Win32::Devices::Display::*;
@@ -10,7 +10,16 @@ use windows::Win32::UI::{Controls::WM_MOUSELEAVE, Input::KeyboardAndMouse::*, Wi
 use windows::core::*;
 use windows_future::{AsyncStatus, IAsyncOperation};
 
-pub const SIZE: [f32; 2] = [336.0, 318.0];
+pub const WIDTH: f32 = 336.0;
+pub const VOICES: usize = 5; // số app nhiều nhất có thanh âm lượng riêng
+const LINE: f32 = 30.0;
+/// Phần âm lượng riêng từng app chiếm thêm bao nhiêu.
+fn extra(voices: usize) -> f32 {
+    if voices > 0 { 4.0 + LINE * voices as f32 } else { 0.0 }
+}
+pub fn height(voices: usize) -> f32 {
+    318.0 + extra(voices)
+}
 
 // ---------- Wi-Fi và Bluetooth. Mọi hàm ở đây có thể chờ lâu nên chỉ gọi ở luồng nền ----------
 
@@ -203,6 +212,7 @@ pub struct Quick {
     taps: Taps,
     vol: Meter,
     sun: Meter,
+    voices: Vec<(Option<Voice>, String, Meter, f32)>, // app, tên, thanh trượt, mức; bản xem hình không có app thật
     level: Option<(f32, bool)>,
     bright: Option<f32>, // None: đang hỏi màn hình
     hardware: bool,
@@ -214,16 +224,23 @@ pub struct Quick {
 }
 impl Quick {
     /// `tray`: taskbar gốc đang ẩn, nên có nút cho xem các icon ở khay.
-    pub fn new(mut p: Panel, n: usize, was: isize, tray: bool, quiet: bool) -> Self {
+    pub fn new(mut p: Panel, n: usize, was: isize, tray: bool, quiet: bool, voices: Vec<Voice>) -> Self {
         (p.force, p.ink) = (Some(true), 0.72);
         if let Some(b) = p.back.take() {
             let e = (EDGE * p.scale).round() as i32;
             let card = RECT { left: p.at.x + e, top: p.at.y + e, right: p.at.x + p.surface.w as i32 - e, bottom: p.at.y + p.surface.h as i32 - e };
             p.set_back(b, card);
         }
+        let voices: Vec<_> = if quiet { ["Spotify", "Google Chrome"].map(|n| (None, n.to_string())).into() } else { voices.into_iter().map(|v| (v.name.clone(), v)).map(|(n, v)| (Some(v), n)).collect() };
+        let voices: Vec<_> = voices.into_iter().enumerate().map(|(i, (v, n))| {
+            let (mut m, now) = (Meter::new([142.0, 203.0 + LINE * i as f32, 134.0, 22.0], 6.0), v.as_ref().and_then(|v| v.read()).unwrap_or(0.6));
+            m.set(now);
+            (v, n, m, now)
+        }).collect();
+        let up = extra(voices.len());
         let tile = |i: usize| [16.0 + 156.0 * (i % 2) as f32, 16.0 + 66.0 * (i / 2) as f32, 148.0, 58.0];
         let arrow = |i: usize| ([tile(i)[0] + 116.0, 30.0, 26.0, 30.0], 13.0, 0.0);
-        let foot = |i: usize| ([16.0 + 104.0 * i as f32, 268.0, 96.0, 34.0], 16.0, 0.8);
+        let foot = |i: usize| ([16.0 + 104.0 * i as f32, 268.0 + up, 96.0, 34.0], 16.0, 0.8);
         let t = |i| (tile(i), 20.0, 0.85);
         let mut taps = Taps::new(&[arrow(0), arrow(1), t(0), t(1), t(2), t(3), ([14.0, 168.0, 32.0, 30.0], 15.0, 0.0), foot(0), foot(1), foot(2)]);
         taps.all[LAST + 1].live = tray;
@@ -247,7 +264,7 @@ impl Quick {
                 let _ = to.send(News::Lamp(v));
             });
         }
-        Quick { p, leaving: false, was, n, after: None, tiles, taps, vol: Meter::new([54.0, 172.0, 262.0, 22.0], 8.0), sun: Meter::new([54.0, 226.0, 262.0, 22.0], 8.0), level: None, bright: None, hardware: false, send, news, reading: false, beat: 0, quiet }
+        Quick { p, leaving: false, was, n, after: None, tiles, taps, vol: Meter::new([54.0, 172.0, 262.0, 22.0], 8.0), sun: Meter::new([54.0, 226.0 + up, 262.0, 22.0], 8.0), voices, level: None, bright: None, hardware: false, send, news, reading: false, beat: 0, quiet }
     }
     /// Nhịp 40 ms.
     pub fn pulse(&mut self, vol: &mut Volume, shade: &mut Shade) {
@@ -280,6 +297,13 @@ impl Quick {
         }
         if self.beat % 6 == 0 {
             self.sound(vol);
+            // Có thể đang chỉnh ở chính app đó
+            for (v, _, m, now) in self.voices.iter_mut().filter(|v| !v.2.held) {
+                if let Some(x) = v.as_ref().and_then(|v| v.read()).filter(|x| x != now) {
+                    (*now, self.p.dirty) = (x, true);
+                    m.set(x);
+                }
+            }
         }
         if self.beat % 50 == 0 && !self.quiet && !std::mem::replace(&mut self.reading, true) {
             let (to, turn) = (self.send.clone(), [self.tiles[0].turn, self.tiles[1].turn]);
@@ -303,13 +327,17 @@ impl Quick {
         for t in &mut self.tiles {
             m |= t.lit.step(dt);
         }
+        for v in &mut self.voices {
+            m |= v.2.step(dt);
+        }
         self.p.dirty |= m;
         m
     }
     pub fn draw(&mut self, g: &Gfx) -> Result<()> {
-        let Quick { p, tiles, taps, vol, sun, level, bright, hardware, .. } = self;
+        let up = extra(self.voices.len());
+        let Quick { p, tiles, taps, vol, sun, voices, level, bright, hardware, .. } = self;
         let pc = |v: f32| format!("{}", (v * 100.0).round());
-        p.draw(g, [EDGE, EDGE, SIZE[0], SIZE[1]], 30.0, EDGE, |g, pal, o| {
+        p.draw(g, [EDGE, EDGE, WIDTH, height(voices.len())], 30.0, EDGE, |g, pal, o| {
             for (i, (t, (name, icon, at))) in tiles.iter().zip(TILES).enumerate() {
                 taps.draw(g, TILE + i, pal.fill, o, |g, r| {
                     let lit = t.lit.v.clamp(0.0, 1.0);
@@ -331,11 +359,17 @@ impl Quick {
             g.right(&level.map_or("–".into(), |(v, m)| if m { "tắt".into() } else { pc(v) }), 12.0, true, [256.0, 150.0, 60.0, 18.0], pal.text, o);
             taps.draw(g, MUTE, pal.fill, o, |g, r| g.icon(SPEAKER[mute as usize], r[0] + 7.5, r[1] + 7.5, pal.text, o, 1.6));
             vol.draw(g, pal.track, pal.accent, if level.is_some() { o } else { 0.5 * o });
-            g.text(if bright.is_some() && !*hardware { "Độ sáng (lớp phủ tối)" } else { "Độ sáng" }, 12.0, true, false, [20.0, 204.0, 220.0, 18.0], pal.dim, o);
-            if let Some(v) = bright {
-                g.right(&pc(*v), 12.0, true, [256.0, 204.0, 60.0, 18.0], pal.text, o);
+            for (i, (_, name, m, v)) in voices.iter().enumerate() {
+                let y = 203.0 + LINE * i as f32;
+                g.text(name, 12.0, false, false, [20.0, y + 1.0, 114.0, 20.0], pal.text, o);
+                m.draw(g, pal.track, pal.accent, o);
+                g.right(&if *v <= 0.0 { "tắt".into() } else { pc(*v) }, 12.0, false, [276.0, y + 1.0, 40.0, 20.0], pal.dim, o);
             }
-            g.icon(SUN, 22.0, 229.0, pal.text, o, 1.6);
+            g.text(if bright.is_some() && !*hardware { "Độ sáng (lớp phủ tối)" } else { "Độ sáng" }, 12.0, true, false, [20.0, 204.0 + up, 220.0, 18.0], pal.dim, o);
+            if let Some(v) = bright {
+                g.right(&pc(*v), 12.0, true, [256.0, 204.0 + up, 60.0, 18.0], pal.text, o);
+            }
+            g.icon(SUN, 22.0, 229.0 + up, pal.text, o, 1.6);
             sun.draw(g, pal.track, pal.accent, if bright.is_some() { o } else { 0.5 * o });
             for (i, s) in FOOT.iter().enumerate() {
                 let q = if taps.all[LAST + i].live { o } else { 0.45 * o };
@@ -352,7 +386,16 @@ impl Quick {
             let v = self.sun.pull(x);
             if self.hardware { send_lamp(v) } else { shade.dim(v) }
             self.bright = Some(v);
+        } else if let Some((a, _, m, now)) = self.voices.iter_mut().find(|v| v.2.held) {
+            *now = m.pull(x);
+            if let Some(a) = a {
+                a.set(*now);
+            }
         }
+    }
+    fn free(&mut self) {
+        (self.vol.held, self.sun.held) = (false, false);
+        self.voices.iter_mut().for_each(|v| v.2.held = false);
     }
     fn click(&mut self, i: usize, vol: &mut Volume, c: &mut Config) -> Said {
         match i {
@@ -406,6 +449,7 @@ impl Quick {
                 self.taps.point(Some(at));
                 self.vol.point(Some(at), self.level.is_some());
                 self.sun.point(Some(at), self.bright.is_some());
+                self.voices.iter_mut().for_each(|v| v.2.point(Some(at), true));
                 self.pull(at[0], vol, shade);
             }
             WM_MOUSELEAVE => {
@@ -413,18 +457,20 @@ impl Quick {
                 self.taps.point(None);
                 self.vol.point(None, true);
                 self.sun.point(None, true);
+                self.voices.iter_mut().for_each(|v| v.2.point(None, true));
             }
             WM_LBUTTONDOWN => {
                 if !self.taps.down(at) {
                     self.vol.held = self.level.is_some() && within(self.vol.r, at);
                     self.sun.held = self.bright.is_some() && within(self.sun.r, at);
+                    self.voices.iter_mut().for_each(|v| v.2.held = within(v.2.r, at));
                     self.pull(at[0], vol, shade);
                 }
                 unsafe { SetCapture(h) };
             }
             WM_LBUTTONUP => {
                 let i = self.taps.up(Some(at));
-                (self.vol.held, self.sun.held) = (false, false);
+                self.free();
                 unsafe { _ = ReleaseCapture() };
                 if let Some(i) = i {
                     return Some(self.click(i, vol, c));
@@ -432,7 +478,7 @@ impl Quick {
             }
             WM_CAPTURECHANGED => {
                 self.taps.up(None);
-                (self.vol.held, self.sun.held) = (false, false);
+                self.free();
             }
             WM_MOUSEWHEEL => {
                 // Toạ độ của con lăn tính theo màn hình
@@ -441,6 +487,13 @@ impl Quick {
                 if within([14.0, 168.0, 302.0, 30.0], [x, y]) && let Some((v, _)) = vol.read() {
                     vol.set(v + ((w.0 >> 16) as i16).signum() as f32 * 0.02);
                     self.sound(vol);
+                }
+                for (a, _, m, now) in self.voices.iter_mut().filter(|v| within([14.0, v.2.r[1] - 4.0, 302.0, LINE], [x, y])) {
+                    *now = (*now + ((w.0 >> 16) as i16).signum() as f32 * 0.02).clamp(0.0, 1.0);
+                    m.set(*now);
+                    if let Some(a) = a {
+                        a.set(*now);
+                    }
                 }
             }
             WM_SETCURSOR => unsafe { _ = SetCursor(LoadCursorW(None, IDC_ARROW).ok()) },
@@ -459,6 +512,15 @@ mod tests {
     fn real_radios_and_lamp() {
         unsafe { _ = CoInitializeEx(None, COINIT_MULTITHREADED) };
         println!("Wi-Fi, Bluetooth {:?}, đèn nền {:?}, giao diện tối {}, taskbar tới {}", KINDS.map(radio), lamp(None), dark(), taskbar::floor(RECT { left: 0, top: 0, right: 1920, bottom: 1080 }));
+    }
+    /// Chỉ đọc: những app đang mở loa trên máy này.
+    #[test]
+    #[ignore]
+    fn real_voices() {
+        unsafe { _ = CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let at = std::time::Instant::now();
+        let l = Voice::all(99);
+        println!("{:?} trong {:?}", l.iter().map(|v| (&v.name, v.read())).collect::<Vec<_>>(), at.elapsed());
     }
     #[test]
     fn the_shade_never_blacks_out_the_screen() {

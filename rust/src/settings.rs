@@ -39,11 +39,15 @@ pub const ROWS: &[Row] = &[
     head("Dock"),
     on("Thanh dock", "on.dock", "1"),
     on("Tự ẩn dock khi không dùng", "dockhide", "1"),
+    on("Thông báo và chấm đỏ", "notes", "1"),
+    on("Icon khay trên dock", "dock.tray", "1"),
+    on("Đồng hồ có giây", "dock.seconds", "0"),
     on("Ẩn taskbar của Windows", "hidebar", "1"),
     on("Menu Start kính", "start", "1"),
     on("Alt + Tab kính", "alttab", "1"),
-    head("Tìm file"),
+    head("Tìm file và sao chép"),
     on("Tìm file trên máy", "find", "1"),
+    on("Lịch sử sao chép (Win + V)", "clips", "1"),
     Row { label: "Quét lại", key: "", kind: Kind::Pair(|| Act::Rescan, "Quét cả thư mục bị chặn", || Act::FullScan), or: "" },
     head("Thanh menu trên cùng"),
     on("Hiện thanh menu", "on.bar", "0"),
@@ -281,7 +285,7 @@ mod tests {
             }
         }
         let first = at.iter().filter(|a| a[0] == 0.0).count();
-        assert!(first < ROWS.len() && matches!(ROWS[first].kind, Kind::Head) && h < 720.0, "{first} {h}");
+        assert!(first < ROWS.len() && matches!(ROWS[first].kind, Kind::Head) && h < 860.0, "{first} {h}");
         // Chỉ một dòng vẫn xếp được
         assert_eq!(layout(&ROWS[1..2]).0, [[0.0, TOP]]);
     }

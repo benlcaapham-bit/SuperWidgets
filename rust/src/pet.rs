@@ -478,7 +478,7 @@ fn picture(g: &Gfx, kind: usize, m: Moment) -> Result<Vec<u8>> {
     })?;
     png(&px, 1440, 960)
 }
-fn png(px: &[u32], w: u32, h: u32) -> Result<Vec<u8>> {
+pub fn png(px: &[u32], w: u32, h: u32) -> Result<Vec<u8>> {
     unsafe {
         let f: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
         let s = SHCreateMemStream(None).ok_or(Error::from(E_OUTOFMEMORY))?;

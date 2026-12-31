@@ -3,11 +3,13 @@
 // Bản C# đang chạy thì những phần đó của nó được giấu đi; thoát ra (kể cả bị tắt ngang) thì hiện lại. Nó không chạy thì taskbar, khay và bảng cài đặt do bản này lo (taskbar.rs).
 mod bar;
 mod cards;
+mod clips;
 mod conf;
 mod desk;
 mod dialog;
 mod dock;
 mod dockcards;
+mod drops;
 mod files;
 mod find;
 mod gfx;
@@ -17,13 +19,17 @@ mod island;
 mod launchpad;
 mod lunar;
 mod music;
+mod notes;
 mod pet;
 mod quick;
 mod settings;
+mod shelf;
+mod shots;
 mod start;
 mod sys;
 mod tabs;
 mod taskbar;
+mod tray;
 mod widget;
 
 use dock::*;
@@ -99,6 +105,13 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             WM_APPS => a.take_apps(),
             WM_NEWS => a.take_news(),
             WM_TABS => a.hear_tabs(false),
+            WM_CLIPBOARDUPDATE => a.copied(),
+            clips::WM_CLIPS => a.take_clips(),
+            notes::WM_NOTES => a.take_notes(),
+            // Để kiểm tra từ ngoài: đang giữ bao nhiêu icon khay
+            tray::WM_TRAYS if w.0 == 1 => return Some(LRESULT(a.trays_now().len() as isize)),
+            tray::WM_TRAYS => a.take_trays(),
+            WM_HOTKEY if w.0 == tabs::HOT_CLIP => a.toggle_shelf(shelf::What::Clips, None),
             WM_LONE => a.lone = Some(Instant::now()),
             WM_HOTKEY if w.0 == tabs::HOT_START => {
                 a.lone = None;
@@ -172,6 +185,7 @@ fn main() -> Result<()> {
             taskbar::guard("--spawn", &std::process::id().to_string());
             old_docks(false);
             with_app(|a| a.take_charge(true));
+            shots::watch();
             let _ = RegisterHotKey(Some(ear), HOT_PAD as i32, MOD_WIN | MOD_SHIFT | MOD_NOREPEAT, VK_L.0 as u32); // Win + Shift + L: Launchpad
         }
         let _ = RegisterShellHookWindow(ear);

@@ -28,15 +28,18 @@ pub fn alone() -> bool {
 
 // ---------- Taskbar ----------
 
-fn first() -> Option<HWND> {
-    unsafe { FindWindowExW(None, None, w!("Shell_TrayWnd"), None).ok() }
+/// Taskbar của Explorer, không phải cửa sổ đứng trước nó ở tray.rs.
+pub fn first() -> Option<HWND> {
+    bars().into_iter().next()
 }
 fn bars() -> Vec<HWND> {
     let mut l = vec![];
     for c in [w!("Shell_TrayWnd"), w!("Shell_SecondaryTrayWnd")] {
         let mut h = None;
         while let Ok(w) = unsafe { FindWindowExW(None, h, c, None) } {
-            l.push(w);
+            if sys::title(w.0 as isize) != "SuperWidgets tray" {
+                l.push(w);
+            }
             h = Some(w);
         }
     }
@@ -45,7 +48,7 @@ fn bars() -> Vec<HWND> {
 fn data() -> APPBARDATA {
     APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, ..Default::default() }
 }
-fn state() -> i32 {
+pub fn state() -> i32 {
     unsafe { SHAppBarMessage(ABM_GETSTATE, &mut data()) as i32 }
 }
 fn set_state(v: i32) {
@@ -170,7 +173,7 @@ pub fn set_autostart(on: bool) {
 
 // ---------- Khay hệ thống ----------
 
-fn tray(ear: HWND, what: NOTIFY_ICON_MESSAGE, say: Option<(&str, &str)>) {
+pub fn tray(ear: HWND, what: NOTIFY_ICON_MESSAGE, say: Option<(&str, &str)>) {
     fn put(to: &mut [u16], s: &str) {
         let n = to.len() - 1;
         to.iter_mut().zip(s.encode_utf16().take(n)).for_each(|(a, b)| *a = b);
